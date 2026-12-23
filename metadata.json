@@ -1,0 +1,6 @@
+{
+  "name": "PUSTU PLOSOKEREP",
+  "description": "Aplikasi pencatatan stok obat per batch (FEFO) dan layanan Posyandu ILP untuk Pustu Plosokerep.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
