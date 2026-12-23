@@ -3,6 +3,7 @@ import { AlertCircle, Eye, EyeOff, Loader2, LogIn } from "lucide-react";
 import { loginApi } from "../api";
 import type { LoginData } from "../types";
 import { LifecycleChips } from "./LifecycleChips";
+import bannerIlp from "../assets/banner-ilp.webp";
 
 interface LoginViewProps {
   onLoginSuccess: (data: LoginData) => void;
@@ -66,7 +67,7 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
       <div className="mx-auto w-full max-w-5xl space-y-5">
         <div className="overflow-hidden rounded-2xl border border-[#E5DDD0] bg-[#EAF6F3] shadow-sm">
           <img
-            src="/banner-ilp.webp"
+            src={bannerIlp}
             alt="Ilustrasi layanan Posyandu ILP Pustu Plosokerep untuk seluruh siklus hidup"
             className="h-[140px] w-full object-cover object-center sm:h-[200px] lg:h-[220px]"
           />

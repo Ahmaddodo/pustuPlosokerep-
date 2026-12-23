@@ -43,6 +43,7 @@ import { EdBadge } from "./EdBadge";
 import { LifecycleChips } from "./LifecycleChips";
 import { Spinner } from "./Spinner";
 import { StokObatLaporan } from "./StokObatLaporan";
+import bannerIlp from "../assets/banner-ilp.webp";
 
 interface DashboardViewProps {
   token: string;
@@ -273,7 +274,7 @@ export function DashboardView({
       <section className="overflow-hidden rounded-2xl border border-[#E5DDD0] bg-white print:hidden">
         <div className="h-[120px] w-full overflow-hidden bg-[#EAF6F3] sm:h-[180px] lg:h-[210px]">
           <img
-            src="/banner-ilp.webp"
+            src={bannerIlp}
             alt="Ilustrasi layanan Posyandu ILP Pustu Plosokerep untuk seluruh siklus hidup"
             className="h-full w-full object-cover object-center"
           />

@@ -13,6 +13,7 @@ import type { ComponentType } from "react";
 import type { ModuleName, PageId, UserInfo } from "../types";
 import { formatRoleLabel, getAccessFlags } from "../utils/format";
 import { BrandMark } from "./LoginView";
+import bannerIlp from "../assets/banner-ilp.webp";
 
 interface NavItem {
   id: PageId;
@@ -114,7 +115,7 @@ export function Sidebar({
       <div className="px-4 pt-3 pb-1">
         <div className="overflow-hidden rounded-xl border border-[#E5DDD0] bg-[#EAF6F3]">
           <img
-            src="/banner-ilp.webp"
+            src={bannerIlp}
             alt="Banner Posyandu ILP Pustu Plosokerep"
             className="h-24 w-full object-cover object-center"
           />
