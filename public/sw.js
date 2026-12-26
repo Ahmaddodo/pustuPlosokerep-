@@ -1,4 +1,4 @@
-const CACHE_NAME = "pustu-plosokerep-app-v1";
+const CACHE_NAME = "pustu-plosokerep-v2";
 
 // Daftar file inti aplikasi (relatif terhadap scope service worker)
 const APP_SHELL_FILES = [
@@ -14,14 +14,13 @@ function isAppsScriptRequest(url) {
     url.hostname === "script.google.com" ||
     url.hostname.endsWith(".script.google.com") ||
     url.hostname === "script.googleusercontent.com" ||
-    url.hostname.endsWith(".googleusercontent.com") && url.pathname.includes("/macros/")
+    url.href.includes("script.google.com")
   );
 }
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      // Cache satu per satu agar jika ada aset opsional yang belum tersedia, install tetap berhasil
       await Promise.allSettled(
         APP_SHELL_FILES.map(async (relativePath) => {
           const fileUrl = new URL(relativePath, self.registration.scope);
@@ -70,17 +69,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Abaikan protokol selain http/https
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return;
   }
 
-  // Data dari Google Apps Script HARUS selalu langsung ke jaringan, jangan pernah di-cache
+  // Permintaan ke Google Apps Script HARUS selalu ke jaringan, jangan di-cache
   if (isAppsScriptRequest(url)) {
     return;
   }
 
-  // Hanya cache file dari origin yang sama (file aplikasi)
+  // Hanya tangani file dari origin yang sama
   if (url.origin !== self.location.origin) {
     return;
   }
@@ -90,7 +88,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Navigasi halaman: utamakan jaringan agar versi terbaru selalu didapat, fallback ke cache saat offline
+  // Navigasi halaman: utamakan jaringan agar HTML terbaru selalu didapat, fallback ke cache saat offline
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
@@ -98,7 +96,10 @@ self.addEventListener("fetch", (event) => {
           const networkResponse = await fetch(request);
           if (networkResponse && networkResponse.ok) {
             const cache = await caches.open(CACHE_NAME);
-            cache.put(new URL("./index.html", self.registration.scope).toString(), networkResponse.clone());
+            cache.put(
+              new URL("./index.html", self.registration.scope).toString(),
+              networkResponse.clone()
+            );
           }
           return networkResponse;
         } catch {
@@ -115,31 +116,24 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // File statis aplikasi (JS, CSS, gambar, manifest): stale-while-revalidate sederhana
+  // File statis aplikasi: cache-first dengan fallback jaringan
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
       const cached = await cache.match(request);
-
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === "basic") {
-            cache.put(request, response.clone());
-          }
-          return response;
-        })
-        .catch(() => null);
-
       if (cached) {
         return cached;
       }
 
-      const fresh = await networkFetch;
-      if (fresh) {
-        return fresh;
+      try {
+        const networkResponse = await fetch(request);
+        if (networkResponse && networkResponse.ok && networkResponse.type === "basic") {
+          cache.put(request, networkResponse.clone());
+        }
+        return networkResponse;
+      } catch {
+        return new Response("", { status: 503, statusText: "Offline" });
       }
-
-      return new Response("", { status: 503, statusText: "Offline" });
     })()
   );
 });

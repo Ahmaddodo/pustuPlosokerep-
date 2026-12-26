@@ -123,14 +123,17 @@ export function usePWA(onInstalled?: () => void): PWAState {
     };
   }, []);
 
-  // Daftarkan service worker dengan scope BASE_URL & deteksi pembaruan versi
+  // Daftarkan service worker hanya di production dengan path relatif terhadap BASE_URL
   useEffect(() => {
-    if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
+    if (
+      !import.meta.env.PROD ||
+      typeof window === "undefined" ||
+      !("serviceWorker" in navigator)
+    ) {
       return;
     }
 
-    const baseUrl = getAppBaseUrl();
-    const swUrl = `${baseUrl}sw.js`;
+    const swUrl = import.meta.env.BASE_URL + "sw.js";
     let disposed = false;
 
     const handleControllerChange = () => {
@@ -144,7 +147,7 @@ export function usePWA(onInstalled?: () => void): PWAState {
     const registerSW = async () => {
       try {
         const registration = await navigator.serviceWorker.register(swUrl, {
-          scope: baseUrl,
+          scope: import.meta.env.BASE_URL,
         });
 
         if (disposed) return;
