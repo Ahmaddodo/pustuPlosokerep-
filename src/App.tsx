@@ -7,6 +7,8 @@ import { PlaceholderView } from "./components/PlaceholderView";
 import { Sidebar } from "./components/Sidebar";
 import { StokObatView } from "./components/StokObatView";
 import { Toast, type ToastMessage } from "./components/Toast";
+import { PWAOverlays } from "./components/PWAInstallUI";
+import { usePWA } from "./hooks/usePWA";
 import type { LoginData, PageId, StokFilter, UserInfo } from "./types";
 import { getAccessFlags } from "./utils/format";
 
@@ -44,6 +46,12 @@ export default function App() {
   const showToast = useCallback((type: "success" | "error", text: string) => {
     setToast({ id: Date.now(), type, text });
   }, []);
+
+  const handleAppInstalled = useCallback(() => {
+    showToast("success", "Aplikasi terinstall, buka dari layar utama HP");
+  }, [showToast]);
+
+  const pwa = usePWA(handleAppInstalled);
 
   useEffect(() => {
     if (!toast) return;
@@ -87,7 +95,8 @@ export default function App() {
   if (!auth) {
     return (
       <>
-        <LoginView onLoginSuccess={handleLoginSuccess} />
+        <LoginView onLoginSuccess={handleLoginSuccess} pwa={pwa} />
+        <PWAOverlays pwa={pwa} />
         <Toast toast={toast} onClose={() => setToast(null)} />
       </>
     );
@@ -170,6 +179,7 @@ export default function App() {
         onLogout={handleLogout}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        pwa={pwa}
       />
 
       {/* Mobile Top Bar */}
@@ -199,6 +209,7 @@ export default function App() {
         </div>
       </main>
 
+      <PWAOverlays pwa={pwa} />
       <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );

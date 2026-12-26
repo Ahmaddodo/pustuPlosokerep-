@@ -14,6 +14,8 @@ import type { ModuleName, PageId, UserInfo } from "../types";
 import { formatRoleLabel, getAccessFlags } from "../utils/format";
 import { BrandMark } from "./LoginView";
 import bannerIlp from "../assets/banner-ilp.webp";
+import type { PWAState } from "../hooks/usePWA";
+import { PWAInstallCard } from "./PWAInstallUI";
 
 interface NavItem {
   id: PageId;
@@ -64,6 +66,7 @@ interface SidebarProps {
   onLogout: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  pwa?: PWAState;
 }
 
 export function Sidebar({
@@ -73,6 +76,7 @@ export function Sidebar({
   onLogout,
   mobileOpen,
   onCloseMobile,
+  pwa,
 }: SidebarProps) {
   const access = getAccessFlags(user.modul);
 
@@ -171,6 +175,7 @@ export function Sidebar({
             ) : null}
           </div>
         </div>
+        {pwa ? <PWAInstallCard pwa={pwa} variant="sidebar" /> : null}
         <button
           type="button"
           onClick={onLogout}

@@ -16,9 +16,12 @@ import {
 import { loginApi } from "../api";
 import type { LoginData } from "../types";
 import bannerIlp from "../assets/banner-ilp.webp";
+import type { PWAState } from "../hooks/usePWA";
+import { PWAInstallCard } from "./PWAInstallUI";
 
 interface LoginViewProps {
   onLoginSuccess: (data: LoginData) => void;
+  pwa?: PWAState;
 }
 
 const MODUL_CHIPS = [
@@ -52,7 +55,7 @@ export function BrandMark({ className = "h-10 w-10" }: { className?: string }) {
   );
 }
 
-export function LoginView({ onLoginSuccess }: LoginViewProps) {
+export function LoginView({ onLoginSuccess, pwa }: LoginViewProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -282,6 +285,12 @@ export function LoginView({ onLoginSuccess }: LoginViewProps) {
             </div>
           </div>
         </div>
+
+        {pwa ? (
+          <div className="mx-auto w-full max-w-md lg:pt-3">
+            <PWAInstallCard pwa={pwa} variant="login" />
+          </div>
+        ) : null}
       </div>
     </div>
   );
