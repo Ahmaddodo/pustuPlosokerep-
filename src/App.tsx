@@ -162,7 +162,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] text-[#162E2A]">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#FAF7F2] text-[#162E2A] lg:overflow-x-visible">
       <Sidebar
         user={auth.user}
         activePage={access.isLaporanOnly ? "dashboard" : activePage}
@@ -193,8 +193,8 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="lg:pl-64 print:pl-0">
-        <div className="mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-6 sm:py-7 lg:px-8 print:max-w-none print:p-0">
+      <main className="w-full max-w-full min-w-0 lg:pl-64 print:pl-0">
+        <div className="mx-auto box-border w-full max-w-[1440px] px-3 py-5 sm:px-6 sm:py-7 lg:px-8 print:max-w-none print:p-0">
           {renderPage()}
         </div>
       </main>

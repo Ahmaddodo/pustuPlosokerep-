@@ -1,7 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertCircle, CalendarPlus, Loader2, Pill, Plus, X } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  CalendarPlus,
+  Loader2,
+  PackagePlus,
+  Pill,
+  Plus,
+  Save,
+  X,
+} from "lucide-react";
 import type { MasterObat } from "../types";
-import { getNextPeriod, NAMA_BULAN } from "../utils/format";
+import { getNextPeriod, hitungPakai, NAMA_BULAN, toNumber } from "../utils/format";
 
 const YEARS = [2025, 2026, 2027, 2028, 2029, 2030];
 
@@ -490,6 +500,344 @@ export function TambahBatchMasterModal({
               <Plus className="h-4 w-4" />
               <span>Tambahkan Baris</span>
             </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+interface TambahObatDariMasterModalProps {
+  open: boolean;
+  availableMaster: MasterObat[];
+  bulan: number;
+  tahun: number;
+  onClose: () => void;
+  onSubmit: (payload: {
+    id_obat: string;
+    nama_obat: string;
+    no_batch: string;
+    tanggal_ed: string;
+    masuk: number;
+    sisa_fisik: number;
+  }) => Promise<void>;
+}
+
+export function TambahObatDariMasterModal({
+  open,
+  availableMaster,
+  bulan,
+  tahun,
+  onClose,
+  onSubmit,
+}: TambahObatDariMasterModalProps) {
+  const [selectedId, setSelectedId] = useState("");
+  const [noBatch, setNoBatch] = useState("");
+  const [tanggalEd, setTanggalEd] = useState("");
+  const [masuk, setMasuk] = useState("0");
+  const [sisaFisik, setSisaFisik] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setSelectedId(availableMaster[0]?.id_obat || "");
+      setNoBatch("");
+      setTanggalEd("");
+      setMasuk("0");
+      setSisaFisik("");
+      setSaving(false);
+      setError(null);
+    }
+  }, [open, availableMaster]);
+
+  if (!open) return null;
+
+  const selectedObat = availableMaster.find((m) => m.id_obat === selectedId);
+  const calc = hitungPakai(0, masuk, sisaFisik, 0, 0);
+  const periodeLabel = `${NAMA_BULAN[bulan - 1] ?? bulan} ${tahun}`;
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedObat) {
+      setError("Pilih salah satu obat dari daftar master terlebih dahulu.");
+      return;
+    }
+    if (!noBatch.trim()) {
+      setError("No Batch wajib diisi.");
+      return;
+    }
+    if (!tanggalEd) {
+      setError("Tanggal ED wajib diisi.");
+      return;
+    }
+    if (sisaFisik === "") {
+      setError("Sisa Fisik wajib diisi.");
+      return;
+    }
+    if (calc.isNegative) {
+      setError("Sisa melebihi total, cek hitungan.");
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    try {
+      await onSubmit({
+        id_obat: selectedObat.id_obat,
+        nama_obat: selectedObat.nama_obat,
+        no_batch: noBatch.trim(),
+        tanggal_ed: tanggalEd,
+        masuk: toNumber(masuk),
+        sisa_fisik: toNumber(sisaFisik),
+      });
+      onClose();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Gagal menyimpan obat dari master."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#102622]/45 p-4 backdrop-blur-[1px]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-obat-dari-master-title"
+    >
+      <div className="w-full max-w-lg rounded-2xl border border-[#E5DDD0] bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-[#EFEAE0] px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <PackagePlus className="h-5 w-5 text-[#0D7A6E]" />
+            <div>
+              <h2
+                id="modal-obat-dari-master-title"
+                className="text-lg font-bold text-[#12332D]"
+              >
+                Tambah Obat dari Master
+              </h2>
+              <p className="text-xs text-[#647B76]">
+                Periode {periodeLabel}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={saving}
+            aria-label="Tutup dialog"
+            className="flex h-9 w-9 items-center justify-center rounded-lg text-[#546B66] hover:bg-[#F5F1E8]"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          {error ? (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-sm text-[#9E1C2B]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          ) : null}
+
+          {availableMaster.length === 0 ? (
+            <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF7F2] px-4 py-4 text-sm text-[#546B66]">
+              Semua obat pada daftar master sudah memiliki baris batch di periode{" "}
+              <strong>{periodeLabel}</strong>. Gunakan tombol{" "}
+              <strong>Tambah Batch</strong> pada kelompok obat terkait bila ada
+              kiriman batch baru.
+            </div>
+          ) : (
+            <>
+              <p className="text-sm leading-relaxed text-[#546B66]">
+                Menampilkan obat master yang belum memiliki baris batch pada{" "}
+                <strong>{periodeLabel}</strong>. Nilai Awal, Kembali, dan ED Keluar
+                otomatis <strong>0</strong>.
+              </p>
+
+              <div>
+                <label
+                  htmlFor="obat-dari-master-select"
+                  className="mb-1.5 block text-sm font-semibold text-[#1E3B36]"
+                >
+                  Pilih Obat <span className="text-[#B4233D]">*</span>
+                </label>
+                <select
+                  id="obat-dari-master-select"
+                  value={selectedId}
+                  onChange={(e) => setSelectedId(e.target.value)}
+                  disabled={saving}
+                  className="min-h-[46px] w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3.5 text-sm font-medium text-[#162E2A] focus:border-[#0D7A6E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
+                >
+                  {availableMaster.map((m) => (
+                    <option key={m.id_obat} value={m.id_obat}>
+                      {m.nama_obat} ({m.satuan})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="obat-master-no-batch"
+                    className="mb-1.5 block text-sm font-semibold text-[#1E3B36]"
+                  >
+                    No Batch <span className="text-[#B4233D]">*</span>
+                  </label>
+                  <input
+                    id="obat-master-no-batch"
+                    type="text"
+                    value={noBatch}
+                    onChange={(e) => setNoBatch(e.target.value)}
+                    placeholder="Contoh: B2601A"
+                    disabled={saving}
+                    className="min-h-[44px] w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3.5 font-mono text-sm text-[#162E2A] focus:border-[#0D7A6E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="obat-master-tanggal-ed"
+                    className="mb-1.5 block text-sm font-semibold text-[#1E3B36]"
+                  >
+                    Tanggal ED <span className="text-[#B4233D]">*</span>
+                  </label>
+                  <input
+                    id="obat-master-tanggal-ed"
+                    type="date"
+                    value={tanggalEd}
+                    onChange={(e) => setTanggalEd(e.target.value)}
+                    disabled={saving}
+                    className="min-h-[44px] w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3.5 font-mono text-sm text-[#162E2A] focus:border-[#0D7A6E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="obat-master-masuk"
+                    className="mb-1.5 block text-sm font-semibold text-[#1E3B36]"
+                  >
+                    Masuk
+                  </label>
+                  <input
+                    id="obat-master-masuk"
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    value={masuk}
+                    onChange={(e) => setMasuk(e.target.value)}
+                    disabled={saving}
+                    className="min-h-[44px] w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3.5 text-right font-mono text-base font-semibold text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="obat-master-sisa"
+                    className="mb-1.5 block text-sm font-bold text-[#0D7A6E]"
+                  >
+                    Sisa Fisik <span className="text-[#B4233D]">*</span>
+                  </label>
+                  <input
+                    id="obat-master-sisa"
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    value={sisaFisik}
+                    onChange={(e) => setSisaFisik(e.target.value)}
+                    placeholder="0"
+                    disabled={saving}
+                    className={`min-h-[44px] w-full rounded-xl border-2 bg-white px-3.5 text-right font-mono text-base font-bold tabular-nums focus:outline-none focus:ring-2 ${
+                      calc.isNegative
+                        ? "border-[#C62839] text-[#B4233D] focus:ring-[#C62839]/25"
+                        : "border-[#0D7A6E] text-[#0D7A6E] focus:ring-[#0D7A6E]/20"
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-4 gap-2 rounded-xl border border-[#E8E1D5] bg-[#FAF7F2] px-3 py-2.5 text-center">
+                <div>
+                  <p className="text-[11px] font-medium text-[#647B76]">Awal</p>
+                  <p className="font-mono text-sm font-bold text-[#3D5550] tabular-nums">
+                    0
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-[#647B76]">Kembali</p>
+                  <p className="font-mono text-sm font-bold text-[#3D5550] tabular-nums">
+                    0
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-[#647B76]">
+                    ED Keluar
+                  </p>
+                  <p className="font-mono text-sm font-bold text-[#3D5550] tabular-nums">
+                    0
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-[#0D7A6E]">Pakai</p>
+                  <p
+                    className={`font-mono text-sm font-bold tabular-nums ${
+                      calc.isNegative ? "text-[#B4233D]" : "text-[#0D7A6E]"
+                    }`}
+                  >
+                    {calc.value === null ? "—" : calc.value}
+                  </p>
+                </div>
+              </div>
+
+              {calc.isNegative ? (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFE4E6] px-3.5 py-2 text-sm font-semibold text-[#B4233D]"
+                >
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>Sisa melebihi total, cek hitungan</span>
+                </div>
+              ) : null}
+            </>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={saving}
+              className="min-h-[44px] rounded-xl border border-[#D8D0C2] bg-white px-4 text-sm font-semibold text-[#3D5550] hover:bg-[#F6F2EA]"
+            >
+              Batal
+            </button>
+            {availableMaster.length > 0 ? (
+              <button
+                type="submit"
+                disabled={saving || calc.isNegative}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#0D7A6E] px-5 text-sm font-semibold text-white hover:bg-[#096259] disabled:opacity-50"
+              >
+                {saving ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Menyimpan...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-4 w-4" />
+                    <span>Simpan</span>
+                  </>
+                )}
+              </button>
+            ) : null}
           </div>
         </form>
       </div>

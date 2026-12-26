@@ -72,6 +72,7 @@ export interface SimpanBatchPayload {
   bulan: number;
   tahun: number;
   id_obat: string;
+  nama_obat?: string;
   no_batch: string;
   tanggal_ed: string;
   awal: number;
