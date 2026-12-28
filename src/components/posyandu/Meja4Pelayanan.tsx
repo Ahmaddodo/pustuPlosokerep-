@@ -1,0 +1,924 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { AlertCircle, AlertTriangle, ArrowLeft, Loader2, Save } from "lucide-react";
+import { listKunjunganApi, simpanKunjunganApi } from "../../posyanduApi";
+import type {
+  AksData,
+  KunjunganPosyandu,
+  NormalGangguan,
+  PosyanduAuthSession,
+  PumaData,
+  SkilasData,
+  TbcData,
+  YaTidak,
+} from "../../posyanduTypes";
+import {
+  AKS_ITEMS,
+  clearDraft,
+  extractRiwayatList,
+  FAKTOR_RISIKO_OPTIONS,
+  getDraftKey,
+  isExplicitRujukValue,
+  isItemRujuk,
+  isYaValue,
+  loadDraft,
+  parseKunjunganDetail,
+  parseStringList,
+  previewAsamUrat,
+  previewGDS,
+  previewKolesterol,
+  previewSkorAKS,
+  previewSkorPUMA,
+  previewSkorSKILAS,
+  previewSkorTBC,
+  saveDraft,
+  SKILAS_ITEMS,
+  tentukanJenisKunjungan,
+  toYaTidak,
+} from "../../utils/posyandu";
+import { Meja3Ringkasan } from "./Meja3Ringkasan";
+import {
+  AccordionSection,
+  JenisBadge,
+  KelompokBadge,
+  NormalGangguanToggle,
+  YaTidakToggle,
+} from "./PosyanduFormControls";
+
+interface Meja4PelayananProps {
+  auth: PosyanduAuthSession;
+  posyandu: number;
+  tanggal: string;
+  item: KunjunganPosyandu;
+  onCancel: () => void;
+  onSaved: (updated: KunjunganPosyandu) => void;
+  onToast: (type: "success" | "error", text: string) => void;
+}
+
+interface Meja4FormState {
+  // Laboratorium di Meja 4
+  gds: string;
+  kolesterol: string;
+  asam_urat: string;
+  // Baru: kontrasepsi, faktor risiko, indera, PUMA, TBC, SKILAS, AKS
+  kontrasepsi: YaTidak;
+  jenis_kontrasepsi: string;
+  faktor_risiko_pilihan: string[];
+  faktor_risiko_teks: string;
+  mata_kanan: NormalGangguan;
+  mata_kiri: NormalGangguan;
+  telinga_kanan: NormalGangguan;
+  telinga_kiri: NormalGangguan;
+  puma: PumaData;
+  tbc: TbcData;
+  skilas: SkilasData;
+  aks: AksData;
+  // Konsultasi & rujuk manual (khususnya Lama, juga tersedia di Baru)
+  keluhan: string;
+  penilaian: string;
+  hasil_konsultasi: string;
+  rujuk_manual: YaTidak;
+  alasan_rujuk_manual: string;
+}
+
+const EMPTY_SKILAS: SkilasData = {
+  orientasi_waktu_tempat: "",
+  ulang_3_kata: "",
+  tes_berdiri_kursi: "",
+  bb_berkurang_3kg: "",
+  hilang_nafsu_makan: "",
+  lila_kurang_21: "",
+  masalah_mata: "",
+  tes_melihat: "",
+  tes_bisik: "",
+  perasaan_sedih: "",
+  sedikit_minat: "",
+};
+
+const EMPTY_AKS: AksData = {
+  bab: "",
+  bak: "",
+  membersihkan_diri: "",
+  wc: "",
+  makan: "",
+  bergerak: "",
+  berjalan: "",
+  berpakaian: "",
+  tangga: "",
+  mandi: "",
+};
+
+export function Meja4Pelayanan({
+  auth,
+  posyandu,
+  tanggal,
+  item,
+  onCancel,
+  onSaved,
+  onToast,
+}: Meja4PelayananProps) {
+  const umur = Number(item.umur);
+  const umurValid = Number.isFinite(umur) ? umur : null;
+  const isLansia =
+    String(item.kelompok || "").toLowerCase() === "lansia" ||
+    (umurValid !== null && umurValid >= 60);
+
+  const [riwayat, setRiwayat] = useState<KunjunganPosyandu[]>(() =>
+    extractRiwayatList(item)
+  );
+  const [riwayatLoaded, setRiwayatLoaded] = useState<boolean>(
+    () => extractRiwayatList(item).length > 0
+  );
+  const [loadingRiwayat, setLoadingRiwayat] = useState(false);
+
+  // Jika backend belum menyertakan riwayat_sasaran pada item antrian, muat via list_kunjungan
+  useEffect(() => {
+    const initial = extractRiwayatList(item);
+    if (initial.length > 0) {
+      setRiwayat(initial);
+      setRiwayatLoaded(true);
+      return;
+    }
+    let cancelled = false;
+    setLoadingRiwayat(true);
+    listKunjunganApi(auth, { id_sasaran: String(item.id_sasaran) })
+      .then((rows) => {
+        if (!cancelled) {
+          setRiwayat(rows);
+          setRiwayatLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRiwayatLoaded(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRiwayat(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [auth, item]);
+
+  const jenisKunjungan: "Baru" | "Lama" = useMemo(() => {
+    if (riwayatLoaded || riwayat.length > 0) {
+      return tentukanJenisKunjungan(item, riwayat, tanggal);
+    }
+    return String(item.jenis_kunjungan || "").trim().toLowerCase() === "lama"
+      ? "Lama"
+      : "Baru";
+  }, [item, riwayat, riwayatLoaded, tanggal]);
+  const isLama = jenisKunjungan === "Lama";
+  const showPuma = !isLama && umurValid !== null && umurValid >= 40 && isYaValue(item.merokok);
+
+  const draftKey = getDraftKey(posyandu, tanggal, 4, String(item.id_sasaran));
+
+  const [form, setForm] = useState<Meja4FormState>(() => {
+    const saved = loadDraft<Meja4FormState>(draftKey);
+    if (saved) {
+      const savedRujuk = isExplicitRujukValue(saved.rujuk_manual) ? "Ya" : "Tidak";
+      return {
+        ...saved,
+        rujuk_manual: savedRujuk,
+        alasan_rujuk_manual:
+          savedRujuk === "Ya" ? String(saved.alasan_rujuk_manual || "") : "",
+      };
+    }
+    const det = parseKunjunganDetail(item.detail);
+    const initialRujuk = isItemRujuk(item) ? "Ya" : "Tidak";
+    return {
+      gds: item.gds ? String(item.gds) : "",
+      kolesterol: item.kolesterol ? String(item.kolesterol) : "",
+      asam_urat: item.asam_urat ? String(item.asam_urat) : "",
+      kontrasepsi: toYaTidak(item.kontrasepsi),
+      jenis_kontrasepsi: String(item.jenis_kontrasepsi || ""),
+      faktor_risiko_pilihan: parseStringList(item.faktor_risiko).filter((f) =>
+        (FAKTOR_RISIKO_OPTIONS as readonly string[]).includes(f)
+      ),
+      faktor_risiko_teks:
+        typeof item.faktor_risiko === "string"
+          ? parseStringList(item.faktor_risiko)
+              .filter((f) => !(FAKTOR_RISIKO_OPTIONS as readonly string[]).includes(f))
+              .join(", ")
+          : "",
+      mata_kanan: (item.mata_kanan as NormalGangguan) || "",
+      mata_kiri: (item.mata_kiri as NormalGangguan) || "",
+      telinga_kanan: (item.telinga_kanan as NormalGangguan) || "",
+      telinga_kiri: (item.telinga_kiri as NormalGangguan) || "",
+      puma: {
+        rokok: (det.puma?.rokok as PumaData["rokok"]) || "",
+        napas_pendek: toYaTidak(det.puma?.napas_pendek),
+        dahak: toYaTidak(det.puma?.dahak),
+        batuk: toYaTidak(det.puma?.batuk),
+        spirometri: toYaTidak(det.puma?.spirometri),
+      },
+      tbc: {
+        batuk: toYaTidak(det.tbc?.batuk),
+        demam: toYaTidak(det.tbc?.demam),
+        bb_turun: toYaTidak(det.tbc?.bb_turun),
+        kontak_erat: toYaTidak(det.tbc?.kontak_erat),
+      },
+      skilas: {
+        ...EMPTY_SKILAS,
+        ...(det.skilas as Partial<SkilasData>),
+      },
+      aks: {
+        ...EMPTY_AKS,
+        ...(det.aks as Partial<AksData>),
+      },
+      keluhan: String(item.keluhan || ""),
+      penilaian: String(item.penilaian || ""),
+      hasil_konsultasi: String(item.hasil_konsultasi || ""),
+      rujuk_manual: initialRujuk,
+      alasan_rujuk_manual:
+        initialRujuk === "Ya"
+          ? String(item.alasan_rujuk_manual || item.alasan_rujuk || "")
+          : "",
+    };
+  });
+
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    saveDraft(draftKey, form);
+  }, [draftKey, form]);
+
+  const gdsPrev = useMemo(() => previewGDS(form.gds), [form.gds]);
+  const kolPrev = useMemo(() => previewKolesterol(form.kolesterol), [form.kolesterol]);
+  const auPrev = useMemo(
+    () => previewAsamUrat(form.asam_urat, item.jenis_kelamin),
+    [form.asam_urat, item.jenis_kelamin]
+  );
+  const pumaPrev = useMemo(
+    () => previewSkorPUMA(form.puma, umurValid, item.jenis_kelamin),
+    [form.puma, umurValid, item.jenis_kelamin]
+  );
+  const tbcPrev = useMemo(() => previewSkorTBC(form.tbc), [form.tbc]);
+  const skilasPrev = useMemo(() => previewSkorSKILAS(form.skilas), [form.skilas]);
+  const aksPrev = useMemo(() => previewSkorAKS(form.aks), [form.aks]);
+
+  const toggleFaktor = (label: string) => {
+    setForm((prev) => ({
+      ...prev,
+      faktor_risiko_pilihan: prev.faktor_risiko_pilihan.includes(label)
+        ? prev.faktor_risiko_pilihan.filter((x) => x !== label)
+        : [...prev.faktor_risiko_pilihan, label],
+    }));
+  };
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (form.rujuk_manual === "Ya" && !form.alasan_rujuk_manual.trim()) {
+      setErrorMsg("Isi alasan rujuk manual terlebih dahulu.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const faktorGabung = [
+        ...form.faktor_risiko_pilihan,
+        ...(form.faktor_risiko_teks.trim() ? [form.faktor_risiko_teks.trim()] : []),
+      ].join(", ");
+
+      const isRujukManual = form.rujuk_manual === "Ya";
+      const alasanFinal = isRujukManual ? form.alasan_rujuk_manual.trim() : "";
+
+      const payload: Record<string, unknown> = {
+        meja: 4,
+        id_sasaran: item.id_sasaran,
+        tanggal,
+        posyandu,
+        jenis_kunjungan: jenisKunjungan,
+        // Laboratorium
+        gds: form.gds === "" ? "" : Number(form.gds),
+        kolesterol: form.kolesterol === "" ? "" : Number(form.kolesterol),
+        asam_urat: form.asam_urat === "" ? "" : Number(form.asam_urat),
+        // Konsultasi & rujuk manual (eksplisit)
+        keluhan: form.keluhan.trim(),
+        penilaian: form.penilaian.trim(),
+        hasil_konsultasi: form.hasil_konsultasi.trim(),
+        rujuk: isRujukManual,
+        alasan_rujuk: alasanFinal,
+        rujuk_manual: isRujukManual ? "Ya" : "Tidak",
+        alasan_rujuk_manual: alasanFinal,
+      };
+
+      if (!isLama) {
+        payload.kontrasepsi =
+          form.kontrasepsi === "Ya" && form.jenis_kontrasepsi.trim()
+            ? `Ya (${form.jenis_kontrasepsi.trim()})`
+            : form.kontrasepsi;
+        payload.faktor_risiko = faktorGabung;
+        payload.mata_kanan = form.mata_kanan;
+        payload.mata_kiri = form.mata_kiri;
+        payload.telinga_kanan = form.telinga_kanan;
+        payload.telinga_kiri = form.telinga_kiri;
+        payload.detail = {
+          ...(showPuma ? { puma: form.puma } : {}),
+          tbc: form.tbc,
+          ...(isLansia ? { skilas: form.skilas, aks: form.aks } : {}),
+        };
+      }
+
+      const res = await simpanKunjunganApi(auth, payload);
+      clearDraft(draftKey);
+
+      const updated: KunjunganPosyandu = {
+        ...item,
+        ...res,
+        id_sasaran: item.id_sasaran,
+        tanggal,
+        posyandu,
+        jenis_kunjungan: jenisKunjungan,
+        gds: payload.gds as number | string,
+        kolesterol: payload.kolesterol as number | string,
+        asam_urat: payload.asam_urat as number | string,
+        keluhan: payload.keluhan as string,
+        penilaian: payload.penilaian as string,
+        hasil_konsultasi: payload.hasil_konsultasi as string,
+        rujuk: isRujukManual,
+        alasan_rujuk: alasanFinal,
+        rujuk_manual: isRujukManual ? "Ya" : "Tidak",
+        alasan_rujuk_manual: alasanFinal,
+        riwayat_sasaran: res?.riwayat_sasaran ?? riwayat,
+      };
+
+      onSaved(updated);
+      onToast(
+        "success",
+        `Pelayanan Meja 4 ${item.nama || "sasaran"} tersimpan. Lanjut ke Meja 5.`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Gagal menyimpan data Meja 4.";
+      setErrorMsg(msg);
+      onToast("error", msg);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="box-border w-full max-w-full space-y-3">
+      {/* Header */}
+      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-4">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="mb-2 inline-flex h-11 items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3 text-xs font-semibold text-[#3D5550] hover:bg-[#F0EAE0]"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Kembali ke Antrian</span>
+        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <h2 className="text-base font-bold text-[#12332D] sm:text-lg break-words">
+            {item.nama || item.id_sasaran}
+          </h2>
+          <JenisBadge jenis={jenisKunjungan} />
+          <KelompokBadge kelompok={item.kelompok} />
+        </div>
+        <p className="mt-0.5 text-xs text-[#546B66]">
+          Meja 4 ·{" "}
+          {isLama
+            ? "Kunjungan Lama (Penilaian aktif, lab opsional, konsultasi & keputusan rujuk — PUMA/TBC/SKILAS/AKS tidak diulang)"
+            : "Kunjungan Baru (Skrining lengkap tahunan, lab & keputusan rujuk)"}
+        </p>
+      </div>
+
+      {/* Meja 3 otomatis: ringkasan + riwayat */}
+      <Meja3Ringkasan
+        item={item}
+        riwayatOverride={riwayat}
+        loadingRiwayat={loadingRiwayat}
+      />
+
+      {errorMsg ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-xs font-medium text-[#9E1C2B] sm:text-sm"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C62839]" />
+          <span className="break-words">{errorMsg}</span>
+        </div>
+      ) : null}
+
+      {/* Laboratorium (selalu di Meja 4; opsional untuk kunjungan Lama) */}
+      <AccordionSection
+        title="Laboratorium"
+        subtitle={
+          isLama
+            ? "Opsional bila ingin periksa hari ini"
+            : "Gula darah sewaktu, kolesterol total, asam urat"
+        }
+        defaultOpen
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="min-w-0">
+            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+              Gula Darah Sewaktu (mg/dL)
+            </label>
+            <input
+              type="number"
+              inputMode="numeric"
+              value={form.gds}
+              onChange={(e) => setForm({ ...form, gds: e.target.value })}
+              placeholder="Contoh: 110"
+              className={`box-border h-12 w-full rounded-xl border px-3 font-mono text-base font-bold focus:outline-none ${
+                gdsPrev.isTinggi
+                  ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B]"
+                  : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
+              }`}
+            />
+            {form.gds ? (
+              <p
+                className={`mt-1 text-[11px] font-bold ${
+                  gdsPrev.isTinggi ? "text-[#B4233D]" : "text-[#0D6B5F]"
+                }`}
+              >
+                {gdsPrev.label}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="min-w-0">
+            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+              Kolesterol Total (mg/dL)
+            </label>
+            <input
+              type="number"
+              inputMode="numeric"
+              value={form.kolesterol}
+              onChange={(e) => setForm({ ...form, kolesterol: e.target.value })}
+              placeholder="Contoh: 185"
+              className={`box-border h-12 w-full rounded-xl border px-3 font-mono text-base font-bold focus:outline-none ${
+                kolPrev.isTinggi
+                  ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B]"
+                  : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
+              }`}
+            />
+            {form.kolesterol ? (
+              <p
+                className={`mt-1 text-[11px] font-bold ${
+                  kolPrev.isTinggi ? "text-[#B4233D]" : "text-[#0D6B5F]"
+                }`}
+              >
+                {kolPrev.label}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="min-w-0">
+            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+              Asam Urat (mg/dL)
+            </label>
+            <input
+              type="number"
+              inputMode="decimal"
+              step="0.1"
+              value={form.asam_urat}
+              onChange={(e) => setForm({ ...form, asam_urat: e.target.value })}
+              placeholder="Contoh: 5.5"
+              className={`box-border h-12 w-full rounded-xl border px-3 font-mono text-base font-bold focus:outline-none ${
+                auPrev.isTinggi
+                  ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B]"
+                  : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
+              }`}
+            />
+            {form.asam_urat ? (
+              <p
+                className={`mt-1 text-[11px] font-bold ${
+                  auPrev.isTinggi ? "text-[#B4233D]" : "text-[#0D6B5F]"
+                }`}
+              >
+                {auPrev.label}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      </AccordionSection>
+
+      {/* BAGIAN KHUSUS KUNJUNGAN BARU */}
+      {!isLama ? (
+        <>
+          <AccordionSection title="Kontrasepsi & Faktor Risiko PTM">
+            <div className="space-y-3">
+              <YaTidakToggle
+                label="Sedang menggunakan kontrasepsi / KB?"
+                value={form.kontrasepsi}
+                onChange={(v) => setForm({ ...form, kontrasepsi: v })}
+              />
+              {form.kontrasepsi === "Ya" ? (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                    Jenis Kontrasepsi
+                  </label>
+                  <input
+                    type="text"
+                    value={form.jenis_kontrasepsi}
+                    onChange={(e) =>
+                      setForm({ ...form, jenis_kontrasepsi: e.target.value })
+                    }
+                    placeholder="Contoh: Suntik, Pil, IUD, Implan"
+                    className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                  />
+                </div>
+              ) : null}
+
+              <div>
+                <p className="mb-2 text-xs font-bold text-[#1E3B36]">
+                  Wawancara Faktor Risiko PTM
+                </p>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {FAKTOR_RISIKO_OPTIONS.map((opt) => {
+                    const checked = form.faktor_risiko_pilihan.includes(opt);
+                    return (
+                      <label
+                        key={opt}
+                        className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                          checked
+                            ? "border-[#0F766E] bg-[#E6F5F1] text-[#0A6258]"
+                            : "border-[#D8D0C2] bg-white text-[#3D5550]"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleFaktor(opt)}
+                          className="h-4 w-4 accent-[#0F766E]"
+                        />
+                        <span>{opt}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <input
+                  type="text"
+                  value={form.faktor_risiko_teks}
+                  onChange={(e) =>
+                    setForm({ ...form, faktor_risiko_teks: e.target.value })
+                  }
+                  placeholder="Catatan faktor risiko lainnya (opsional)"
+                  className="mt-2 box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                />
+              </div>
+            </div>
+          </AccordionSection>
+
+          <AccordionSection title="Tes Indera (Mata & Telinga)">
+            <div className="space-y-2">
+              <NormalGangguanToggle
+                label="Tes hitung jari mata kanan"
+                value={form.mata_kanan}
+                onChange={(v) => setForm({ ...form, mata_kanan: v })}
+              />
+              <NormalGangguanToggle
+                label="Tes hitung jari mata kiri"
+                value={form.mata_kiri}
+                onChange={(v) => setForm({ ...form, mata_kiri: v })}
+              />
+              <NormalGangguanToggle
+                label="Tes berbisik telinga kanan"
+                value={form.telinga_kanan}
+                onChange={(v) => setForm({ ...form, telinga_kanan: v })}
+              />
+              <NormalGangguanToggle
+                label="Tes berbisik telinga kiri"
+                value={form.telinga_kiri}
+                onChange={(v) => setForm({ ...form, telinga_kiri: v })}
+              />
+            </div>
+          </AccordionSection>
+
+          {showPuma ? (
+            <AccordionSection
+              title="Skrining PUMA (PPOK)"
+              subtitle="Khusus umur ≥40 tahun & merokok"
+              badge={
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                    pumaPrev.rujuk
+                      ? "bg-[#FDECEE] text-[#B4233D]"
+                      : "bg-[#E7F5F1] text-[#0D6B5F]"
+                  }`}
+                >
+                  Skor {pumaPrev.skor} {pumaPrev.rujuk ? "· Rujuk" : ""}
+                </span>
+              }
+            >
+              <div className="space-y-2">
+                <div className="rounded-xl border border-[#ECE4D8] bg-[#FCFBF8] p-2.5">
+                  <p className="mb-2 text-xs font-semibold text-[#162E2A]">
+                    Bungkus rokok per tahun
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { v: "0", l: "Tidak / <20 (0)" },
+                        { v: "1", l: "20–30 (1)" },
+                        { v: "2", l: ">30 (2)" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.v}
+                        type="button"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            puma: { ...form.puma, rokok: opt.v },
+                          })
+                        }
+                        className={`min-h-11 rounded-xl border px-2 py-1.5 text-[11px] font-bold ${
+                          form.puma.rokok === opt.v
+                            ? "border-[#0F766E] bg-[#0F766E] text-white"
+                            : "border-[#D8D0C2] bg-white text-[#3D5550]"
+                        }`}
+                      >
+                        {opt.l}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <YaTidakToggle
+                  label="Sering merasa napas pendek?"
+                  value={form.puma.napas_pendek}
+                  onChange={(v) =>
+                    setForm({
+                      ...form,
+                      puma: { ...form.puma, napas_pendek: v },
+                    })
+                  }
+                  warnWhenYa
+                />
+                <YaTidakToggle
+                  label="Ada dahak saat tidak flu?"
+                  value={form.puma.dahak}
+                  onChange={(v) =>
+                    setForm({ ...form, puma: { ...form.puma, dahak: v } })
+                  }
+                  warnWhenYa
+                />
+                <YaTidakToggle
+                  label="Sering batuk saat tidak flu?"
+                  value={form.puma.batuk}
+                  onChange={(v) =>
+                    setForm({ ...form, puma: { ...form.puma, batuk: v } })
+                  }
+                  warnWhenYa
+                />
+                <YaTidakToggle
+                  label="Pernah diminta tes spirometri?"
+                  value={form.puma.spirometri}
+                  onChange={(v) =>
+                    setForm({
+                      ...form,
+                      puma: { ...form.puma, spirometri: v },
+                    })
+                  }
+                  warnWhenYa
+                />
+                {pumaPrev.rujuk ? (
+                  <p className="flex items-center gap-1.5 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3 py-2 text-xs font-bold text-[#9E1C2B]">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>Skor PUMA &gt; 6: Tandai rujuk.</span>
+                  </p>
+                ) : null}
+              </div>
+            </AccordionSection>
+          ) : null}
+
+          <AccordionSection
+            title="Skrining Gejala TBC"
+            subtitle="≥2 jawaban Ya ditandai rujuk"
+            badge={
+              <span
+                className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                  tbcPrev.rujuk
+                    ? "bg-[#FDECEE] text-[#B4233D]"
+                    : "bg-[#E7F5F1] text-[#0D6B5F]"
+                }`}
+              >
+                {tbcPrev.skor}/4 Ya {tbcPrev.rujuk ? "· Rujuk" : ""}
+              </span>
+            }
+          >
+            <div className="space-y-2">
+              <YaTidakToggle
+                label="Batuk terus menerus"
+                value={form.tbc.batuk}
+                onChange={(v) => setForm({ ...form, tbc: { ...form.tbc, batuk: v } })}
+                warnWhenYa
+              />
+              <YaTidakToggle
+                label="Demam ≥ 2 minggu"
+                value={form.tbc.demam}
+                onChange={(v) => setForm({ ...form, tbc: { ...form.tbc, demam: v } })}
+                warnWhenYa
+              />
+              <YaTidakToggle
+                label="BB tidak naik / turun dalam 2 bulan"
+                value={form.tbc.bb_turun}
+                onChange={(v) =>
+                  setForm({ ...form, tbc: { ...form.tbc, bb_turun: v } })
+                }
+                warnWhenYa
+              />
+              <YaTidakToggle
+                label="Kontak erat pasien TBC"
+                value={form.tbc.kontak_erat}
+                onChange={(v) =>
+                  setForm({ ...form, tbc: { ...form.tbc, kontak_erat: v } })
+                }
+                warnWhenYa
+              />
+            </div>
+          </AccordionSection>
+
+          {isLansia ? (
+            <>
+              <AccordionSection
+                title="SKILAS (Khusus Lansia)"
+                subtitle="1 jawaban Ya ditandai rujuk"
+                badge={
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                      skilasPrev.rujuk
+                        ? "bg-[#FDECEE] text-[#B4233D]"
+                        : "bg-[#E7F5F1] text-[#0D6B5F]"
+                    }`}
+                  >
+                    {skilasPrev.skor} Ya {skilasPrev.rujuk ? "· Rujuk" : ""}
+                  </span>
+                }
+              >
+                <div className="space-y-2">
+                  {SKILAS_ITEMS.map((sk) => (
+                    <YaTidakToggle
+                      key={sk.key}
+                      label={sk.label}
+                      value={form.skilas[sk.key]}
+                      onChange={(v) =>
+                        setForm({
+                          ...form,
+                          skilas: { ...form.skilas, [sk.key]: v },
+                        })
+                      }
+                      warnWhenYa
+                    />
+                  ))}
+                </div>
+              </AccordionSection>
+
+              <AccordionSection
+                title="AKS / Kemandirian Lansia"
+                subtitle="10 aktivitas harian sesuai kartu bantu"
+                badge={
+                  aksPrev.filledCount > 0 ? (
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                        aksPrev.isTidakMandiri
+                          ? "bg-[#FEF6E0] text-[#9A6200]"
+                          : "bg-[#E7F5F1] text-[#0D6B5F]"
+                      }`}
+                    >
+                      Skor {aksPrev.skor} · {aksPrev.tingkat}
+                    </span>
+                  ) : null
+                }
+              >
+                <div className="space-y-2.5">
+                  {AKS_ITEMS.map((it) => (
+                    <div
+                      key={it.key}
+                      className="rounded-xl border border-[#ECE4D8] bg-[#FCFBF8] p-2.5"
+                    >
+                      <label className="mb-1.5 block text-xs font-semibold text-[#162E2A]">
+                        {it.label}
+                      </label>
+                      <select
+                        value={form.aks[it.key]}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            aks: { ...form.aks, [it.key]: e.target.value },
+                          })
+                        }
+                        className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#12332D] focus:border-[#0F766E] focus:outline-none sm:text-sm"
+                      >
+                        <option value="">Pilih skor...</option>
+                        {it.options.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              </AccordionSection>
+            </>
+          ) : null}
+        </>
+      ) : null}
+
+      {/* Konsultasi Keluhan & Keputusan Rujuk (aktif di Lama & tersedia di Baru) */}
+      <AccordionSection
+        title="Konsultasi Keluhan & Keputusan Rujuk"
+        subtitle="Rujukan ditetapkan hanya di Meja 4"
+        defaultOpen={isLama}
+      >
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+              Keluhan Pasien
+            </label>
+            <textarea
+              rows={2}
+              value={form.keluhan}
+              onChange={(e) => setForm({ ...form, keluhan: e.target.value })}
+              placeholder="Contoh: Pusing, pegal, batuk, atau tidak ada keluhan"
+              className="box-border w-full rounded-xl border border-[#D8D0C2] bg-white px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+              Penilaian Petugas
+            </label>
+            <textarea
+              rows={2}
+              value={form.penilaian}
+              onChange={(e) => setForm({ ...form, penilaian: e.target.value })}
+              placeholder="Penilaian kondisi kesehatan hari ini"
+              className="box-border w-full rounded-xl border border-[#D8D0C2] bg-white px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+              Hasil Konsultasi / Tindak Lanjut
+            </label>
+            <textarea
+              rows={2}
+              value={form.hasil_konsultasi}
+              onChange={(e) =>
+                setForm({ ...form, hasil_konsultasi: e.target.value })
+              }
+              placeholder="Rencana terapi, anjuran kontrol, atau edukasi khusus"
+              className="box-border w-full rounded-xl border border-[#D8D0C2] bg-white px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+            />
+          </div>
+
+          <YaTidakToggle
+            label="Rujuk Manual ke Pustu / Puskesmas?"
+            value={form.rujuk_manual}
+            onChange={(v) =>
+              setForm((prev) => ({
+                ...prev,
+                rujuk_manual: v,
+                alasan_rujuk_manual: v === "Ya" ? prev.alasan_rujuk_manual : "",
+              }))
+            }
+            warnWhenYa
+          />
+
+          {form.rujuk_manual === "Ya" ? (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#9E1C2B]">
+                Alasan Rujuk Manual *
+              </label>
+              <input
+                type="text"
+                required
+                value={form.alasan_rujuk_manual}
+                onChange={(e) =>
+                  setForm({ ...form, alasan_rujuk_manual: e.target.value })
+                }
+                placeholder="Tuliskan alasan rujukan..."
+                className="box-border h-11 w-full rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3 text-sm text-[#9E1C2B] focus:border-[#C62839] focus:outline-none"
+              />
+            </div>
+          ) : null}
+        </div>
+      </AccordionSection>
+
+      <button
+        type="submit"
+        disabled={saving}
+        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60"
+      >
+        {saving ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Menyimpan...</span>
+          </>
+        ) : (
+          <>
+            <Save className="h-4 w-4" />
+            <span>Simpan Meja 4 &amp; Lanjut Meja 5</span>
+          </>
+        )}
+      </button>
+    </form>
+  );
+}

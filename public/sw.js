@@ -1,4 +1,4 @@
-const CACHE_NAME = "pustu-plosokerep-v2";
+const CACHE_NAME = "pustu-plosokerep-v4";
 
 // Daftar file inti aplikasi (relatif terhadap scope service worker)
 const APP_SHELL_FILES = [
@@ -15,6 +15,17 @@ function isAppsScriptRequest(url) {
     url.hostname.endsWith(".script.google.com") ||
     url.hostname === "script.googleusercontent.com" ||
     url.href.includes("script.google.com")
+  );
+}
+
+function isHtmlRequest(request, url) {
+  const accept = request.headers.get("accept") || "";
+  return (
+    request.mode === "navigate" ||
+    request.destination === "document" ||
+    accept.includes("text/html") ||
+    url.pathname.endsWith("/") ||
+    url.pathname.endsWith(".html")
   );
 }
 
@@ -88,17 +99,18 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Navigasi halaman: utamakan jaringan agar HTML terbaru selalu didapat, fallback ke cache saat offline
-  if (request.mode === "navigate") {
+  // Navigasi halaman & file HTML: network-first, cache hanya cadangan saat offline
+  if (isHtmlRequest(request, url)) {
     event.respondWith(
       (async () => {
         try {
-          const networkResponse = await fetch(request);
-          if (networkResponse && networkResponse.ok) {
+          const networkResponse = await fetch(request, { cache: "no-cache" });
+          if (networkResponse && networkResponse.ok && networkResponse.type === "basic") {
             const cache = await caches.open(CACHE_NAME);
-            cache.put(
+            const copy = networkResponse.clone();
+            await cache.put(
               new URL("./index.html", self.registration.scope).toString(),
-              networkResponse.clone()
+              copy
             );
           }
           return networkResponse;
@@ -109,7 +121,11 @@ self.addEventListener("fetch", (event) => {
             (await cache.match(new URL("./index.html", self.registration.scope).toString())) ||
             (await cache.match(new URL("./", self.registration.scope).toString()));
           if (fallback) return fallback;
-          throw new Error("Offline dan halaman belum tersimpan di cache.");
+          return new Response("Offline dan halaman belum tersimpan di cache.", {
+            status: 503,
+            statusText: "Offline",
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          });
         }
       })()
     );

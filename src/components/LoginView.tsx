@@ -14,13 +14,20 @@ import {
   User,
 } from "lucide-react";
 import { loginApi } from "../api";
+import { posyanduLoginApi } from "../posyanduApi";
 import type { LoginData } from "../types";
+import type { PosyanduAuthSession } from "../posyanduTypes";
 import bannerIlp from "../assets/banner-ilp.webp";
 import type { PWAState } from "../hooks/usePWA";
 import { PWAInstallCard } from "./PWAInstallUI";
 
+export interface CombinedLoginResult {
+  stok: LoginData | null;
+  posyandu: PosyanduAuthSession | null;
+}
+
 interface LoginViewProps {
-  onLoginSuccess: (data: LoginData) => void;
+  onLoginSuccess: (data: CombinedLoginResult) => void;
   pwa?: PWAState;
 }
 
@@ -73,8 +80,35 @@ export function LoginView({ onLoginSuccess, pwa }: LoginViewProps) {
     setLoading(true);
     setError(null);
     try {
-      const data = await loginApi(u, password);
-      onLoginSuccess(data);
+      const [stokResult, posyanduResult] = await Promise.allSettled([
+        loginApi(u, password),
+        posyanduLoginApi(u, password),
+      ]);
+
+      const stokData =
+        stokResult.status === "fulfilled" ? stokResult.value : null;
+      const posyanduData =
+        posyanduResult.status === "fulfilled" ? posyanduResult.value : null;
+
+      if (!stokData && !posyanduData) {
+        const stokErr =
+          stokResult.status === "rejected" && stokResult.reason instanceof Error
+            ? stokResult.reason.message
+            : "";
+        const posErr =
+          posyanduResult.status === "rejected" &&
+          posyanduResult.reason instanceof Error
+            ? posyanduResult.reason.message
+            : "";
+        setError(
+          stokErr ||
+            posErr ||
+            "Username atau password salah. Silakan coba lagi."
+        );
+        return;
+      }
+
+      onLoginSuccess({ stok: stokData, posyandu: posyanduData });
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Gagal masuk. Silakan coba lagi."

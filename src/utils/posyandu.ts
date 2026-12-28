@@ -1,0 +1,652 @@
+import type {
+  AksData,
+  DaftarRujukItem,
+  KunjunganDetail,
+  KunjunganPosyandu,
+  LaporanBulananPosyandu,
+  PumaData,
+  SkilasData,
+  TbcData,
+} from "../posyanduTypes";
+import { normalizeDateInput, toNumber } from "./format";
+
+export const POSYANDU_LIST = [1, 2, 3, 4] as const;
+
+export const PENYAKIT_OPTIONS = [
+  "Hipertensi",
+  "DM",
+  "Stroke",
+  "Jantung",
+  "Kanker",
+  "Kolesterol Tinggi",
+] as const;
+
+export const FAKTOR_RISIKO_OPTIONS = [
+  "Hipertensi",
+  "Diabetes Melitus",
+  "Merokok / Paparan Asap",
+  "Kurang Aktivitas Fisik",
+  "Tinggi Gula",
+  "Tinggi Garam",
+  "Tinggi Lemak",
+  "Kurang Sayur & Buah",
+  "Obesitas / Berat Berlebih",
+  "Kolesterol Tinggi",
+  "Riwayat Stres",
+] as const;
+
+export const TOPIK_EDUKASI_OPTIONS = [
+  "Pola makan seimbang (GGL: kurangi gula, garam, lemak)",
+  "Diet rendah garam & kontrol tekanan darah",
+  "Diet rendah gula & pencegahan diabetes",
+  "Aktivitas fisik minimal 30 menit/hari",
+  "Berhenti merokok & hindari asap rokok",
+  "Pencegahan & deteksi dini TBC",
+  "Jaga berat badan ideal",
+  "Kepatuhan minum obat & kontrol rutin",
+  "Kesehatan jiwa & tidur cukup",
+  "Pencegahan jatuh & kemandirian lansia",
+  "Tindak lanjut rujukan ke Pustu / Puskesmas",
+] as const;
+
+export const CARA_EDUKASI_OPTIONS = [
+  "Konseling perorangan",
+  "Penyuluhan kelompok",
+  "Leaflet / media cetak",
+  "Konseling + media cetak",
+] as const;
+
+export const SARAN_KESEPAKATAN_SEHAT =
+  "Pertahankan pola makan seimbang dan aktivitas fisik, tidak merokok, tidur cukup, datang lagi bulan depan.";
+
+export const SKILAS_ITEMS: { key: keyof SkilasData; label: string }[] = [
+  { key: "orientasi_waktu_tempat", label: "Kesulitan orientasi waktu dan tempat" },
+  { key: "ulang_3_kata", label: "Tidak mampu mengulang 3 kata" },
+  { key: "tes_berdiri_kursi", label: "Gagal tes berdiri dari kursi" },
+  { key: "bb_berkurang_3kg", label: "BB berkurang >3 kg dalam 3 bulan" },
+  { key: "hilang_nafsu_makan", label: "Hilang nafsu makan" },
+  { key: "lila_kurang_21", label: "LiLA < 21 cm" },
+  { key: "masalah_mata", label: "Masalah pada mata" },
+  { key: "tes_melihat", label: "Gangguan tes melihat" },
+  { key: "tes_bisik", label: "Gangguan tes bisik" },
+  { key: "perasaan_sedih", label: "Perasaan sedih atau tertekan" },
+  { key: "sedikit_minat", label: "Sedikit minat atau kesenangan" },
+];
+
+export const AKS_ITEMS: {
+  key: keyof AksData;
+  label: string;
+  options: { value: string; label: string }[];
+}[] = [
+  {
+    key: "bab",
+    label: "1. Mengendalikan rangsang BAB",
+    options: [
+      { value: "0", label: "0 · Tidak terkendali" },
+      { value: "1", label: "1 · Kadang tak terkendali" },
+      { value: "2", label: "2 · Terkendali teratur" },
+    ],
+  },
+  {
+    key: "bak",
+    label: "2. Mengendalikan rangsang BAK",
+    options: [
+      { value: "0", label: "0 · Tidak terkendali" },
+      { value: "1", label: "1 · Kadang tak terkendali" },
+      { value: "2", label: "2 · Mandiri" },
+    ],
+  },
+  {
+    key: "membersihkan_diri",
+    label: "3. Membersihkan diri (cuci muka, sisir, sikat gigi)",
+    options: [
+      { value: "0", label: "0 · Butuh pertolongan" },
+      { value: "1", label: "1 · Mandiri" },
+    ],
+  },
+  {
+    key: "wc",
+    label: "4. Penggunaan WC (in/out, lepas/pakai celana)",
+    options: [
+      { value: "0", label: "0 · Tergantung orang lain" },
+      { value: "1", label: "1 · Perlu pertolongan sebagian" },
+      { value: "2", label: "2 · Mandiri" },
+    ],
+  },
+  {
+    key: "makan",
+    label: "5. Makan dan minum",
+    options: [
+      { value: "0", label: "0 · Tidak mampu" },
+      { value: "1", label: "1 · Perlu bantuan memotong" },
+      { value: "2", label: "2 · Mandiri" },
+    ],
+  },
+  {
+    key: "bergerak",
+    label: "6. Bergerak dari kursi roda ke tempat tidur",
+    options: [
+      { value: "0", label: "0 · Tidak mampu" },
+      { value: "1", label: "1 · Bantuan 2 orang" },
+      { value: "2", label: "2 · Bantuan 1 orang" },
+      { value: "3", label: "3 · Mandiri" },
+    ],
+  },
+  {
+    key: "berjalan",
+    label: "7. Berjalan di tempat rata",
+    options: [
+      { value: "0", label: "0 · Tidak mampu" },
+      { value: "1", label: "1 · Bisa dengan kursi roda" },
+      { value: "2", label: "2 · Bantuan 1 orang" },
+      { value: "3", label: "3 · Mandiri" },
+    ],
+  },
+  {
+    key: "berpakaian",
+    label: "8. Berpakaian (memasang tali sepatu/kancing)",
+    options: [
+      { value: "0", label: "0 · Tergantung orang lain" },
+      { value: "1", label: "1 · Sebagian dibantu" },
+      { value: "2", label: "2 · Mandiri" },
+    ],
+  },
+  {
+    key: "tangga",
+    label: "9. Naik turun tangga",
+    options: [
+      { value: "0", label: "0 · Tidak mampu" },
+      { value: "1", label: "1 · Butuh pertolongan" },
+      { value: "2", label: "2 · Mandiri" },
+    ],
+  },
+  {
+    key: "mandi",
+    label: "10. Mandi",
+    options: [
+      { value: "0", label: "0 · Tergantung orang lain" },
+      { value: "1", label: "1 · Mandiri" },
+    ],
+  },
+];
+
+export function getTodayISO(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function addOneMonthISO(dateStr: string): string {
+  const norm = normalizeDateInput(dateStr) || getTodayISO();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(norm);
+  if (!match) return getTodayISO();
+  const y = Number(match[1]);
+  const m = Number(match[2]) - 1;
+  const d = Number(match[3]);
+  const target = new Date(y, m + 1, 1);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(d, lastDay));
+  const ry = target.getFullYear();
+  const rm = String(target.getMonth() + 1).padStart(2, "0");
+  const rd = String(target.getDate()).padStart(2, "0");
+  return `${ry}-${rm}-${rd}`;
+}
+
+export function hitungUmur(
+  tanggalLahir: string | null | undefined,
+  refDateStr?: string
+): number | null {
+  const norm = normalizeDateInput(tanggalLahir);
+  if (!norm) return null;
+  const dob = new Date(`${norm}T00:00:00`);
+  if (Number.isNaN(dob.getTime())) return null;
+  const ref = refDateStr
+    ? new Date(`${normalizeDateInput(refDateStr)}T00:00:00`)
+    : new Date();
+  if (Number.isNaN(ref.getTime())) return null;
+  let age = ref.getFullYear() - dob.getFullYear();
+  const mDiff = ref.getMonth() - dob.getMonth();
+  if (mDiff < 0 || (mDiff === 0 && ref.getDate() < dob.getDate())) {
+    age -= 1;
+  }
+  return age >= 0 ? age : null;
+}
+
+export function getKelompokUsia(umur: number | null): "Dewasa" | "Lansia" | "" {
+  if (umur === null || !Number.isFinite(umur)) return "";
+  if (umur >= 60) return "Lansia";
+  if (umur >= 18) return "Dewasa";
+  return "";
+}
+
+export function isYaValue(val: unknown): boolean {
+  if (val === true) return true;
+  const s = String(val ?? "").trim().toLowerCase();
+  return s === "ya" || s === "yes" || s === "true" || s === "1";
+}
+
+export function toYaTidak(val: unknown): "Ya" | "Tidak" | "" {
+  if (val === true) return "Ya";
+  if (val === false) return "Tidak";
+  const s = String(val ?? "").trim().toLowerCase();
+  if (s === "ya" || s === "yes" || s === "true" || s === "1") return "Ya";
+  if (s === "tidak" || s === "no" || s === "false" || s === "0") return "Tidak";
+  return "";
+}
+
+export function parseStringList(val: unknown): string[] {
+  if (Array.isArray(val)) return val.map((v) => String(v).trim()).filter(Boolean);
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map((v) => String(v).trim()).filter(Boolean);
+        }
+      } catch {
+        // fallback comma split
+      }
+    }
+    return trimmed
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  if (val && typeof val === "object") {
+    return Object.entries(val as Record<string, unknown>)
+      .filter(([, v]) => isYaValue(v))
+      .map(([k]) => k);
+  }
+  return [];
+}
+
+export function parseKunjunganDetail(detail: unknown): KunjunganDetail {
+  if (!detail) return {};
+  if (typeof detail === "object") return detail as KunjunganDetail;
+  if (typeof detail === "string") {
+    try {
+      const parsed = JSON.parse(detail);
+      if (parsed && typeof parsed === "object") return parsed as KunjunganDetail;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+export function previewIMT(
+  bb: number | string | undefined,
+  tb: number | string | undefined
+): { value: number | null; kategori: string; isTinggi: boolean; isKurus: boolean } {
+  const b = Number(bb);
+  const t = Number(tb);
+  if (!Number.isFinite(b) || !Number.isFinite(t) || b <= 0 || t <= 0) {
+    return { value: null, kategori: "-", isTinggi: false, isKurus: false };
+  }
+  const meter = t / 100;
+  const imt = b / (meter * meter);
+  const rounded = Math.round(imt * 10) / 10;
+  if (rounded < 18.5) {
+    return { value: rounded, kategori: "Kurus", isTinggi: false, isKurus: true };
+  }
+  if (rounded < 23) {
+    return { value: rounded, kategori: "Normal", isTinggi: false, isKurus: false };
+  }
+  if (rounded < 25) {
+    return { value: rounded, kategori: "Gemuk", isTinggi: true, isKurus: false };
+  }
+  return { value: rounded, kategori: "Obesitas", isTinggi: true, isKurus: false };
+}
+
+export function previewTD(
+  sistol: number | string | undefined,
+  diastol: number | string | undefined
+): { label: string; isTinggi: boolean } {
+  const s = Number(sistol);
+  const d = Number(diastol);
+  if (!Number.isFinite(s) || !Number.isFinite(d) || s <= 0 || d <= 0) {
+    return { label: "-", isTinggi: false };
+  }
+  if (s >= 160 || d >= 100) {
+    return { label: "Hipertensi Tk 2", isTinggi: true };
+  }
+  if (s >= 140 || d >= 90) {
+    return { label: "Hipertensi Tk 1", isTinggi: true };
+  }
+  if (s >= 120 || d >= 80) {
+    return { label: "Prehipertensi", isTinggi: false };
+  }
+  return { label: "Normal", isTinggi: false };
+}
+
+export function previewGDS(gds: number | string | undefined): {
+  label: string;
+  isTinggi: boolean;
+} {
+  const v = Number(gds);
+  if (!Number.isFinite(v) || v <= 0) return { label: "-", isTinggi: false };
+  if (v >= 200) return { label: "Tinggi (≥200)", isTinggi: true };
+  if (v >= 140) return { label: "Waspada (140–199)", isTinggi: false };
+  return { label: "Normal", isTinggi: false };
+}
+
+export function previewKolesterol(val: number | string | undefined): {
+  label: string;
+  isTinggi: boolean;
+} {
+  const v = Number(val);
+  if (!Number.isFinite(v) || v <= 0) return { label: "-", isTinggi: false };
+  if (v >= 240) return { label: "Tinggi (≥240)", isTinggi: true };
+  if (v >= 200) return { label: "Batas Tinggi", isTinggi: true };
+  return { label: "Normal", isTinggi: false };
+}
+
+export function previewAsamUrat(
+  val: number | string | undefined,
+  jenisKelamin: string | undefined
+): { label: string; isTinggi: boolean } {
+  const v = Number(val);
+  if (!Number.isFinite(v) || v <= 0) return { label: "-", isTinggi: false };
+  const isMale = String(jenisKelamin || "").toUpperCase().startsWith("L");
+  const limit = isMale ? 7 : 6;
+  if (v > limit) return { label: `Tinggi (>${limit})`, isTinggi: true };
+  return { label: "Normal", isTinggi: false };
+}
+
+export function isLingkarPerutBerisiko(
+  lp: number | string | undefined,
+  jenisKelamin: string | undefined
+): boolean {
+  const v = Number(lp);
+  if (!Number.isFinite(v) || v <= 0) return false;
+  const isMale = String(jenisKelamin || "").toUpperCase().startsWith("L");
+  return isMale ? v > 90 : v > 80;
+}
+
+export function previewSkorPUMA(
+  puma: PumaData,
+  umur: number | null,
+  jenisKelamin: string | undefined
+): { skor: number; rujuk: boolean } {
+  let skor = 0;
+  const isMale = String(jenisKelamin || "").toUpperCase().startsWith("L");
+  if (isMale) skor += 1;
+  if (umur !== null) {
+    if (umur >= 60) skor += 2;
+    else if (umur >= 50) skor += 1;
+  }
+  skor += toNumber(puma.rokok);
+  if (puma.napas_pendek === "Ya") skor += 1;
+  if (puma.dahak === "Ya") skor += 1;
+  if (puma.batuk === "Ya") skor += 1;
+  if (puma.spirometri === "Ya") skor += 1;
+  return { skor, rujuk: skor > 6 };
+}
+
+export function previewSkorTBC(tbc: TbcData): { skor: number; rujuk: boolean } {
+  const vals = [tbc.batuk, tbc.demam, tbc.bb_turun, tbc.kontak_erat];
+  const skor = vals.filter((v) => v === "Ya").length;
+  return { skor, rujuk: skor >= 2 };
+}
+
+export function previewSkorSKILAS(skilas: SkilasData): {
+  skor: number;
+  rujuk: boolean;
+} {
+  const skor = SKILAS_ITEMS.filter((it) => skilas[it.key] === "Ya").length;
+  return { skor, rujuk: skor >= 1 };
+}
+
+export function previewSkorAKS(aks: AksData): {
+  filledCount: number;
+  skor: number;
+  tingkat: string;
+  isTidakMandiri: boolean;
+} {
+  let filledCount = 0;
+  let skor = 0;
+  for (const item of AKS_ITEMS) {
+    const v = aks[item.key];
+    if (v !== "" && v !== undefined && v !== null) {
+      filledCount += 1;
+      skor += toNumber(v);
+    }
+  }
+  if (filledCount === 0) {
+    return { filledCount: 0, skor: 0, tingkat: "-", isTidakMandiri: false };
+  }
+  let tingkat = "Mandiri";
+  if (skor <= 4) tingkat = "Total";
+  else if (skor <= 8) tingkat = "Berat";
+  else if (skor <= 11) tingkat = "Sedang";
+  else if (skor <= 19) tingkat = "Ringan";
+  return {
+    filledCount,
+    skor,
+    tingkat,
+    isTidakMandiri: skor < 20,
+  };
+}
+
+export function isExplicitRujukValue(val: unknown): boolean {
+  if (val === true || val === 1) return true;
+  if (val === false || val === 0 || val === null || val === undefined) return false;
+  const s = String(val).trim().toLowerCase();
+  return s === "true" || s === "1" || s === "ya" || s === "yes" || s === "dirujuk";
+}
+
+export function isExplicitTidakRujukValue(val: unknown): boolean {
+  if (val === false || val === 0) return true;
+  if (val === null || val === undefined) return false;
+  const s = String(val).trim().toLowerCase();
+  return (
+    s === "false" ||
+    s === "0" ||
+    s === "tidak" ||
+    s === "no" ||
+    s === "tidak_dirujuk" ||
+    s === "tidak dirujuk"
+  );
+}
+
+export function isItemRujuk(item: KunjunganPosyandu | null | undefined): boolean {
+  if (!item) return false;
+  // Keputusan eksplisit petugas di Meja 4 (rujuk_manual) paling diutamakan
+  if (isExplicitRujukValue(item.rujuk_manual)) return true;
+  if (isExplicitTidakRujukValue(item.rujuk_manual)) return false;
+  // Jika rujuk_manual kosong/tidak diset, cek field rujuk secara eksplisit (bukan if(rujuk) & bukan dari alasan_rujuk)
+  if (isExplicitTidakRujukValue(item.rujuk)) return false;
+  return isExplicitRujukValue(item.rujuk);
+}
+
+export function getAlasanRujuk(item: KunjunganPosyandu | null | undefined): string {
+  if (!isItemRujuk(item)) return "";
+  const raw = String(item?.alasan_rujuk || item?.alasan_rujuk_manual || "").trim();
+  return raw === "-" ? "" : raw;
+}
+
+/**
+ * Filter riwayat agar hanya berisi kunjungan SEBELUM tanggal pelayanan
+ * dan TIDAK menghitung kunjungan hari ini / id_kunjungan yang sedang diedit.
+ */
+export function filterRiwayatSebelumnya(
+  item: Pick<KunjunganPosyandu, "id_sasaran" | "id_kunjungan" | "tanggal"> | null | undefined,
+  riwayatList: KunjunganPosyandu[],
+  tanggalPelayanan?: string
+): KunjunganPosyandu[] {
+  const refDate = normalizeDateInput(tanggalPelayanan || item?.tanggal);
+  const currentId = String(item?.id_kunjungan || "").trim();
+  const currentSasaranId = String(item?.id_sasaran || "").trim();
+
+  return riwayatList.filter((r) => {
+    if (!r) return false;
+    const rowId = String(r.id_kunjungan || "").trim();
+    if (currentId && rowId && rowId === currentId) return false;
+
+    const rowSasaranId = String(r.id_sasaran || "").trim();
+    if (currentSasaranId && rowSasaranId && rowSasaranId !== currentSasaranId) {
+      return false;
+    }
+
+    const rowDate = normalizeDateInput(r.tanggal);
+    if (!refDate) return true;
+    if (!rowDate || !/^\d{4}-\d{2}-\d{2}$/.test(rowDate)) return false;
+    // Hanya kunjungan sebelum tanggal pelayanan (hari ini & masa depan dikecualikan)
+    return rowDate < refDate;
+  });
+}
+
+/**
+ * Aturan jenis kunjungan:
+ * - "Baru" jika belum ada kunjungan SEBELUM tanggal pelayanan pada TAHUN yang sama.
+ * - "Lama" jika sudah ada minimal 1 kunjungan sebelumnya pada tahun yang sama.
+ */
+export function tentukanJenisKunjungan(
+  item: Pick<KunjunganPosyandu, "id_sasaran" | "id_kunjungan" | "tanggal"> | null | undefined,
+  riwayatList: KunjunganPosyandu[],
+  tanggalPelayanan?: string
+): "Baru" | "Lama" {
+  const refDate = normalizeDateInput(tanggalPelayanan || item?.tanggal);
+  if (!refDate || !/^\d{4}-\d{2}-\d{2}$/.test(refDate)) {
+    return "Baru";
+  }
+  const refYear = refDate.slice(0, 4);
+  const previousVisits = filterRiwayatSebelumnya(item, riwayatList, refDate);
+  const hasPreviousSameYear = previousVisits.some((r) => {
+    const rowDate = normalizeDateInput(r.tanggal);
+    return /^\d{4}-\d{2}-\d{2}$/.test(rowDate) && rowDate.slice(0, 4) === refYear;
+  });
+  return hasPreviousSameYear ? "Lama" : "Baru";
+}
+
+export function getSuggestedTopikEdukasi(item: KunjunganPosyandu): string[] {
+  const suggestions = new Set<string>();
+  const td = previewTD(item.sistol, item.diastol);
+  const gds = previewGDS(item.gds);
+  const kol = previewKolesterol(item.kolesterol);
+  const imt = previewIMT(item.bb, item.tb);
+  const isLansia =
+    String(item.kelompok || "").toLowerCase() === "lansia" ||
+    toNumber(item.umur) >= 60;
+
+  if (td.isTinggi) suggestions.add("Diet rendah garam & kontrol tekanan darah");
+  if (gds.isTinggi) suggestions.add("Diet rendah gula & pencegahan diabetes");
+  if (imt.isTinggi || kol.isTinggi) suggestions.add("Jaga berat badan ideal");
+  if (isYaValue(item.merokok)) {
+    suggestions.add("Berhenti merokok & hindari asap rokok");
+  }
+  if (isItemRujuk(item)) {
+    suggestions.add("Tindak lanjut rujukan ke Pustu / Puskesmas");
+    suggestions.add("Kepatuhan minum obat & kontrol rutin");
+  }
+  if (isLansia) {
+    suggestions.add("Pencegahan jatuh & kemandirian lansia");
+  }
+  if (suggestions.size === 0) {
+    suggestions.add("Pola makan seimbang (GGL: kurangi gula, garam, lemak)");
+    suggestions.add("Aktivitas fisik minimal 30 menit/hari");
+    suggestions.add("Kesehatan jiwa & tidur cukup");
+  }
+  return Array.from(suggestions);
+}
+
+export function isSemuaHasilSehat(item: KunjunganPosyandu): boolean {
+  const td = previewTD(item.sistol, item.diastol);
+  const gds = previewGDS(item.gds);
+  const kol = previewKolesterol(item.kolesterol);
+  const au = previewAsamUrat(item.asam_urat, item.jenis_kelamin);
+  const imt = previewIMT(item.bb, item.tb);
+  return (
+    !isItemRujuk(item) &&
+    !td.isTinggi &&
+    !gds.isTinggi &&
+    !kol.isTinggi &&
+    !au.isTinggi &&
+    !imt.isTinggi &&
+    !imt.isKurus &&
+    !isYaValue(item.merokok)
+  );
+}
+
+export function extractRiwayatList(item: KunjunganPosyandu | null | undefined): KunjunganPosyandu[] {
+  if (!item) return [];
+  const raw = item.riwayat_sasaran;
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    if (Array.isArray(obj.kunjungan)) return obj.kunjungan as KunjunganPosyandu[];
+    if (Array.isArray(obj.riwayat)) return obj.riwayat as KunjunganPosyandu[];
+    if (Array.isArray(obj.items)) return obj.items as KunjunganPosyandu[];
+  }
+  return [];
+}
+
+export function extractKesepakatanLalu(item: KunjunganPosyandu | null | undefined): string {
+  if (!item) return "";
+  if (item.kesepakatan_lalu && String(item.kesepakatan_lalu).trim()) {
+    return String(item.kesepakatan_lalu).trim();
+  }
+  const riwayat = extractRiwayatList(item);
+  const prev = riwayat.find(
+    (r) => r.kesepakatan && String(r.kesepakatan).trim().length > 0
+  );
+  return prev?.kesepakatan ? String(prev.kesepakatan).trim() : "";
+}
+
+export function extractDaftarRujuk(laporan: LaporanBulananPosyandu | null): DaftarRujukItem[] {
+  if (!laporan) return [];
+  if (Array.isArray(laporan.daftar_rujuk)) return laporan.daftar_rujuk;
+  if (Array.isArray(laporan.daftar_dirujuk)) return laporan.daftar_dirujuk;
+  if (Array.isArray(laporan.rujukan)) return laporan.rujukan;
+  return [];
+}
+
+// Draft auto-save di HP (localStorage)
+export function getDraftKey(
+  posyandu: number,
+  tanggal: string,
+  meja: number,
+  idSasaran: string
+): string {
+  return `pustu_pos_draft_${posyandu}_${tanggal}_m${meja}_${idSasaran}`;
+}
+
+export function loadDraft<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function saveDraft<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Abaikan jika kuota storage penuh
+  }
+}
+
+export function clearDraft(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Abaikan
+  }
+}
+
+export function getPosyanduRoleLabel(role: string | undefined): string {
+  const r = String(role || "").toLowerCase();
+  if (r === "admin") return "Admin";
+  if (r === "perawat") return "Perawat";
+  if (r === "bidan") return "Bidan";
+  if (r === "perawat_bidan") return "Perawat / Bidan";
+  if (r.includes("kader")) return "Kader Posyandu";
+  return role || "Petugas";
+}

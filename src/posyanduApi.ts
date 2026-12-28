@@ -1,0 +1,228 @@
+import { POSYANDU_API_URL } from "./config";
+import type {
+  AntrianHariIniData,
+  KunjunganPosyandu,
+  LaporanBulananPosyandu,
+  PosyanduApiResponse,
+  PosyanduAuthSession,
+  PosyanduLoginResponseData,
+  SasaranPosyandu,
+} from "./posyanduTypes";
+
+async function callPosyanduApi<T>(
+  action: string,
+  username: string,
+  password: string,
+  payload: Record<string, unknown> = {}
+): Promise<T> {
+  const body = {
+    username,
+    password,
+    action,
+    ...payload,
+  };
+
+  let res: Response;
+  try {
+    res = await fetch(POSYANDU_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(
+      "Tidak dapat terhubung ke server Posyandu. Periksa koneksi internet lalu coba lagi."
+    );
+  }
+
+  let json: PosyanduApiResponse<T>;
+  try {
+    json = (await res.json()) as PosyanduApiResponse<T>;
+  } catch {
+    throw new Error(
+      `Respons server Posyandu tidak valid (HTTP ${res.status}).`
+    );
+  }
+
+  if (!json || typeof json !== "object") {
+    throw new Error("Format respons server Posyandu tidak dikenali.");
+  }
+
+  if (!json.ok) {
+    throw new Error(json.pesan || json.error || "Terjadi kesalahan pada server Posyandu.");
+  }
+
+  return json.data;
+}
+
+export async function posyanduLoginApi(
+  username: string,
+  password: string
+): Promise<PosyanduAuthSession> {
+  const data = await callPosyanduApi<PosyanduLoginResponseData>(
+    "login",
+    username,
+    password
+  );
+
+  const rawPos = data?.posyandu ?? data?.posyandu_id ?? 0;
+  let posNum = Number(rawPos);
+  if (!Number.isFinite(posNum)) {
+    const match = String(rawPos).match(/(\d+)/);
+    posNum = match ? Number(match[1]) : 0;
+  }
+
+  return {
+    username: String(data?.username || username),
+    password,
+    nama: String(data?.nama || username),
+    role: String(data?.role || "kader"),
+    posyandu: posNum,
+  };
+}
+
+export async function listSasaranApi(
+  auth: PosyanduAuthSession,
+  posyandu: number
+): Promise<SasaranPosyandu[]> {
+  const data = await callPosyanduApi<SasaranPosyandu[] | { items?: SasaranPosyandu[]; list?: SasaranPosyandu[] }>(
+    "list_sasaran",
+    auth.username,
+    auth.password,
+    { posyandu }
+  );
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.items)) return data.items;
+  if (data && Array.isArray(data.list)) return data.list;
+  return [];
+}
+
+export function simpanSasaranApi(
+  auth: PosyanduAuthSession,
+  sasaran: Record<string, unknown>
+): Promise<SasaranPosyandu> {
+  return callPosyanduApi<SasaranPosyandu>(
+    "simpan_sasaran",
+    auth.username,
+    auth.password,
+    { sasaran }
+  );
+}
+
+export async function listAntrianApi(
+  auth: PosyanduAuthSession,
+  meja: 2 | 4 | 5,
+  tanggal: string,
+  posyandu: number
+): Promise<KunjunganPosyandu[]> {
+  const data = await callPosyanduApi<
+    KunjunganPosyandu[] | { items?: KunjunganPosyandu[]; list?: KunjunganPosyandu[] }
+  >("list_antrian", auth.username, auth.password, {
+    meja,
+    tanggal,
+    posyandu,
+  });
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.items)) return data.items;
+  if (data && Array.isArray(data.list)) return data.list;
+  return [];
+}
+
+export async function antrianHariIniApi(
+  auth: PosyanduAuthSession,
+  tanggal: string,
+  posyandu: number
+): Promise<AntrianHariIniData> {
+  try {
+    const data = await callPosyanduApi<Partial<AntrianHariIniData>>(
+      "antrian_hari_ini",
+      auth.username,
+      auth.password,
+      { tanggal, posyandu }
+    );
+    return {
+      meja2: Array.isArray(data?.meja2) ? data.meja2 : [],
+      meja4: Array.isArray(data?.meja4) ? data.meja4 : [],
+      meja5: Array.isArray(data?.meja5) ? data.meja5 : [],
+      selesai: Array.isArray(data?.selesai) ? data.selesai : [],
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : "";
+    const looksLikeUnknownAction =
+      msg.includes("action") ||
+      msg.includes("tidak dikenal") ||
+      msg.includes("tidak tersedia") ||
+      msg.includes("unknown");
+    if (!looksLikeUnknownAction) {
+      throw err;
+    }
+
+    const [meja2, meja4, meja5, semuaKunjungan] = await Promise.all([
+      listAntrianApi(auth, 2, tanggal, posyandu),
+      listAntrianApi(auth, 4, tanggal, posyandu),
+      listAntrianApi(auth, 5, tanggal, posyandu),
+      listKunjunganApi(auth, { tanggal, posyandu }).catch(() => []),
+    ]);
+
+    const selesai = semuaKunjungan.filter(
+      (k) => String(k.status || "").toLowerCase() === "selesai"
+    );
+
+    return { meja2, meja4, meja5, selesai };
+  }
+}
+
+export async function listKunjunganApi(
+  auth: PosyanduAuthSession,
+  params: { id_sasaran?: string; tanggal?: string; posyandu?: number; bulan?: number; tahun?: number }
+): Promise<KunjunganPosyandu[]> {
+  const data = await callPosyanduApi<KunjunganPosyandu[] | { items?: KunjunganPosyandu[]; list?: KunjunganPosyandu[] }>(
+    "list_kunjungan",
+    auth.username,
+    auth.password,
+    params
+  );
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.items)) return data.items;
+  if (data && Array.isArray(data.list)) return data.list;
+  return [];
+}
+
+export function simpanKunjunganApi(
+  auth: PosyanduAuthSession,
+  kunjungan: Record<string, unknown>
+): Promise<KunjunganPosyandu> {
+  return callPosyanduApi<KunjunganPosyandu>(
+    "simpan_kunjungan",
+    auth.username,
+    auth.password,
+    { kunjungan }
+  );
+}
+
+export function hapusKunjunganApi(
+  auth: PosyanduAuthSession,
+  id_kunjungan: string,
+  extra: { id_sasaran?: string; tanggal?: string; posyandu?: number } = {}
+): Promise<unknown> {
+  return callPosyanduApi<unknown>(
+    "hapus_kunjungan",
+    auth.username,
+    auth.password,
+    { id_kunjungan, ...extra }
+  );
+}
+
+export function laporanBulananApi(
+  auth: PosyanduAuthSession,
+  posyandu: number,
+  bulan: number,
+  tahun: number
+): Promise<LaporanBulananPosyandu> {
+  return callPosyanduApi<LaporanBulananPosyandu>(
+    "laporan_bulanan",
+    auth.username,
+    auth.password,
+    { posyandu, bulan, tahun }
+  );
+}

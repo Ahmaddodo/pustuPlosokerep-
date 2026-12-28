@@ -67,6 +67,8 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   pwa?: PWAState;
+  hasStokSession?: boolean;
+  hasPosyanduAccess?: boolean;
 }
 
 export function Sidebar({
@@ -77,12 +79,25 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
   pwa,
+  hasStokSession = true,
+  hasPosyanduAccess = false,
 }: SidebarProps) {
   const access = getAccessFlags(user.modul);
 
   const visibleItems = access.isLaporanOnly
-    ? NAV_ITEMS.filter((item) => item.id === "dashboard")
+    ? NAV_ITEMS.filter(
+        (item) =>
+          item.id === "dashboard" ||
+          (item.requiredModule ? access.set.has(item.requiredModule) : false)
+      )
     : NAV_ITEMS.filter((item) => {
+        if (item.id === "dashboard" && !hasStokSession) return false;
+        if (
+          (item.id === "posyandu_ilp" || item.id === "laporan_pustu") &&
+          hasPosyanduAccess
+        ) {
+          return true;
+        }
         if (!item.requiredModule) return true;
         return access.set.has(item.requiredModule);
       });

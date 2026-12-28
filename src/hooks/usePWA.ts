@@ -123,13 +123,31 @@ export function usePWA(onInstalled?: () => void): PWAState {
     };
   }, []);
 
-  // Daftarkan service worker hanya di production dengan path relatif terhadap BASE_URL
+  // Daftarkan service worker hanya di production; di development bersihkan SW lama agar preview tidak tersangkut cache
   useEffect(() => {
-    if (
-      !import.meta.env.PROD ||
-      typeof window === "undefined" ||
-      !("serviceWorker" in navigator)
-    ) {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) {
+      return;
+    }
+
+    if (!import.meta.env.PROD) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => {
+          regs.forEach((reg) => {
+            reg.unregister().catch(() => {});
+          });
+        })
+        .catch(() => {});
+      if ("caches" in window) {
+        caches
+          .keys()
+          .then((keys) => {
+            keys.forEach((key) => {
+              caches.delete(key).catch(() => {});
+            });
+          })
+          .catch(() => {});
+      }
       return;
     }
 
