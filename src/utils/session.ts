@@ -10,51 +10,11 @@ export const LEGACY_STORAGE_TOKEN_KEY = "pustu_token";
 export const LEGACY_STORAGE_USER_KEY = "pustu_user";
 export const LEGACY_STORAGE_POSYANDU_KEY = "pustu_posyandu_session";
 
-export const KADER_STOK_TO_POSYANDU: Record<string, string> = {
-  "posyandu1.plosokerep": "kader1",
-  "posyandu2.plosokerep": "kader2",
-  "posyandu3.plosokerep": "kader3",
-  "posyandu4.plosokerep": "kader4",
-};
-
-export const KADER_POSYANDU_TO_STOK: Record<string, string> = {
-  kader1: "posyandu1.plosokerep",
-  kader2: "posyandu2.plosokerep",
-  kader3: "posyandu3.plosokerep",
-  kader4: "posyandu4.plosokerep",
-};
-
-export function resolveLoginUsernames(inputUsername: string): {
-  stokUsername: string;
-  posyanduUsername: string;
-} {
-  const trimmed = inputUsername.trim();
-  const lower = trimmed.toLowerCase();
-  if (lower in KADER_STOK_TO_POSYANDU) {
-    return {
-      stokUsername: lower,
-      posyanduUsername: KADER_STOK_TO_POSYANDU[lower],
-    };
-  }
-  if (lower in KADER_POSYANDU_TO_STOK) {
-    return {
-      stokUsername: KADER_POSYANDU_TO_STOK[lower],
-      posyanduUsername: lower,
-    };
-  }
-  return {
-    stokUsername: trimmed,
-    posyanduUsername: trimmed,
-  };
-}
-
 function getKaderPosyanduNumberFromUsername(username: string): number | null {
-  const lower = username.trim().toLowerCase();
-  const kaderMatch = /^kader([1-4])$/.exec(lower);
-  if (kaderMatch) return Number(kaderMatch[1]);
-  const stokMatch = /^posyandu([1-4])\.plosokerep$/.exec(lower);
-  if (stokMatch) return Number(stokMatch[1]);
-  return null;
+  const match = /^posyandu([1-4])\.plosokerep$/.exec(
+    username.trim().toLowerCase()
+  );
+  return match ? Number(match[1]) : null;
 }
 
 function safeStorage(): Storage | null {
@@ -134,8 +94,6 @@ export function readStoredSession(): UnifiedSession | null {
       return null;
     }
 
-    const mappedDefaults = resolveLoginUsernames(parsed.username);
-
     const normalized: UnifiedSession = {
       username: parsed.username,
       password: parsed.password,
@@ -148,7 +106,7 @@ export function readStoredSession(): UnifiedSession | null {
               username: String(
                 parsed.stok.username ||
                   parsed.stok.user.username ||
-                  mappedDefaults.stokUsername
+                  parsed.username
               ),
               role: String(parsed.stok.role || parsed.stok.user.role || ""),
               token: parsed.stok.token,
@@ -162,9 +120,7 @@ export function readStoredSession(): UnifiedSession | null {
             parsed.posyandu.posyandu !== undefined &&
             !Number.isNaN(Number(parsed.posyandu.posyandu))))
           ? {
-              username: String(
-                parsed.posyandu.username || mappedDefaults.posyanduUsername
-              ),
+              username: String(parsed.posyandu.username || parsed.username),
               role: String(parsed.posyandu.role || "kader"),
               posyandu: Number(parsed.posyandu.posyandu ?? 0),
               nama: String(parsed.posyandu.nama || parsed.username),
@@ -192,9 +148,7 @@ export function toPosyanduAuthSession(
   if (!session || !hasPosyanduSession(session) || !session.posyandu) {
     return null;
   }
-  const posUsername =
-    session.posyandu.username ||
-    resolveLoginUsernames(session.username).posyanduUsername;
+  const posUsername = session.posyandu.username || session.username;
   const rawNum = Number(session.posyandu.posyandu ?? 0);
   const posNum =
     rawNum >= 1 && rawNum <= 4
