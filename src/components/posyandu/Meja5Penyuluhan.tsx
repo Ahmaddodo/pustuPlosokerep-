@@ -229,50 +229,50 @@ export function Meja5Penyuluhan({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="box-border w-full max-w-full space-y-3">
+    <form onSubmit={handleSubmit} className="box-border w-full max-w-full space-y-[14px] sm:space-y-3">
       {/* Header */}
-      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-4">
+      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-[14px] sm:p-4">
         <button
           type="button"
           onClick={onCancel}
-          className="mb-2 inline-flex h-11 items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3 text-xs font-semibold text-[#3D5550] hover:bg-[#F0EAE0]"
+          className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>Kembali ke Antrian</span>
         </button>
         <div className="flex flex-wrap items-center gap-1.5">
-          <h2 className="text-base font-bold text-[#12332D] sm:text-lg break-words">
+          <h2 className="text-[17px] font-bold leading-snug text-[#12332D] sm:text-lg break-words">
             {item.nama || item.id_sasaran}
           </h2>
           <JenisBadge jenis={jenisKunjungan} />
           <KelompokBadge kelompok={item.kelompok} />
         </div>
-        <p className="mt-0.5 text-xs text-[#546B66]">
+        <p className="mt-1 text-[13px] text-[#546B66] sm:mt-0.5 sm:text-xs">
           Meja 5 · Penyuluhan, Kesepakatan &amp; Tindak Lanjut
         </p>
 
         {/* Ringkasan singkat hasil & status rujuk dari Meja 4 (tanpa keputusan rujuk baru) */}
-        <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-[#E5DDD0] bg-[#FAF7F2] p-2.5 text-xs sm:grid-cols-4">
+        <div className="mt-3 grid grid-cols-2 gap-[10px] rounded-xl border border-[#E5DDD0] bg-[#FAF7F2] p-3 text-[13px] sm:grid-cols-4 sm:gap-2 sm:p-2.5 sm:text-xs">
           <div>
-            <span className="text-[10px] text-[#546B66]">BB / TB</span>
-            <p className="font-mono font-bold text-[#12332D]">
+            <span className="text-[13px] text-[#546B66] sm:text-[10px]">BB / TB</span>
+            <p className="font-mono text-[15px] font-bold text-[#12332D] sm:text-xs">
               {item.bb || "-"} / {item.tb || "-"}
             </p>
           </div>
           <div>
-            <span className="text-[10px] text-[#546B66]">TD</span>
-            <p className="font-mono font-bold text-[#12332D]">
+            <span className="text-[13px] text-[#546B66] sm:text-[10px]">TD</span>
+            <p className="font-mono text-[15px] font-bold text-[#12332D] sm:text-xs">
               {item.sistol || "-"}/{item.diastol || "-"}
             </p>
           </div>
           <div>
-            <span className="text-[10px] text-[#546B66]">GDS</span>
-            <p className="font-mono font-bold text-[#12332D]">{item.gds || "-"}</p>
+            <span className="text-[13px] text-[#546B66] sm:text-[10px]">GDS</span>
+            <p className="font-mono text-[15px] font-bold text-[#12332D] sm:text-xs">{item.gds || "-"}</p>
           </div>
           <div>
-            <span className="text-[10px] text-[#546B66]">Status Rujuk</span>
+            <span className="text-[13px] text-[#546B66] sm:text-[10px]">Status Rujuk</span>
             <p
-              className={`font-bold ${
+              className={`text-[15px] font-bold sm:text-xs ${
                 rujuk ? "text-[#B4233D]" : "text-[#0D6B5F]"
               }`}
             >
@@ -282,7 +282,7 @@ export function Meja5Penyuluhan({
         </div>
 
         {rujuk ? (
-          <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3 py-2 text-xs text-[#9E1C2B]">
+          <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3 py-2.5 text-[13px] text-[#9E1C2B] sm:py-2 sm:text-xs">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#C62839]" />
             <div className="min-w-0">
               <p className="font-bold">Keterangan Rujuk dari Meja 4:</p>
@@ -297,7 +297,7 @@ export function Meja5Penyuluhan({
       {errorMsg ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-xs font-medium text-[#9E1C2B] sm:text-sm"
+          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-[13px] font-medium text-[#9E1C2B] sm:text-sm"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C62839]" />
           <span className="break-words">{errorMsg}</span>
@@ -306,17 +306,17 @@ export function Meja5Penyuluhan({
 
       {/* Evaluasi Kesepakatan Bulan Lalu */}
       {kesepakatanLalu ? (
-        <div className="rounded-2xl border border-[#F3D892] bg-[#FEF9EC] p-3.5 sm:p-4">
-          <p className="text-xs font-bold text-[#9A6200]">
+        <div className="rounded-2xl border border-[#F3D892] bg-[#FEF9EC] p-[14px] sm:p-4">
+          <p className="text-[17px] font-bold text-[#9A6200] sm:text-xs">
             Kesepakatan Bulan Lalu
           </p>
-          <p className="mt-1 text-sm text-[#162E2A] break-words">
+          <p className="mt-1 text-[15px] text-[#162E2A] break-words sm:text-sm">
             &ldquo;{kesepakatanLalu}&rdquo;
           </p>
-          <p className="mt-3 mb-1.5 text-xs font-semibold text-[#1E3B36]">
+          <p className="mt-3 mb-[6px] text-[15px] font-medium text-[#1E3B36] sm:mb-1.5 sm:text-xs sm:font-semibold">
             Evaluasi Kesepakatan Bulan Lalu
           </p>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-[8px] sm:gap-1.5">
             {(["Tercapai", "Sebagian", "Belum"] as const).map((opt) => (
               <button
                 key={opt}
@@ -324,7 +324,7 @@ export function Meja5Penyuluhan({
                 onClick={() =>
                   setForm({ ...form, evaluasi_kesepakatan_lalu: opt })
                 }
-                className={`h-11 rounded-xl border text-xs font-bold transition-colors ${
+                className={`min-h-[48px] rounded-xl border px-1.5 text-[14px] font-bold transition-colors sm:h-11 sm:min-h-0 sm:px-2 sm:text-xs ${
                   form.evaluasi_kesepakatan_lalu === opt
                     ? opt === "Tercapai"
                       ? "border-[#0F766E] bg-[#0F766E] text-white"
@@ -342,25 +342,25 @@ export function Meja5Penyuluhan({
       ) : null}
 
       {/* Topik & Cara Edukasi */}
-      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-4 space-y-3">
+      <div className="space-y-[14px] rounded-2xl border border-[#E5DDD0] bg-white p-[14px] sm:space-y-3 sm:p-4">
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-[#12332D]">
+            <h3 className="text-[17px] font-bold text-[#12332D] sm:text-sm">
               Topik Edukasi yang Diberikan
             </h3>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0D6B5F]">
+            <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#0D6B5F] sm:text-[11px]">
               <Sparkles className="h-3.5 w-3.5" />
               <span>Disarankan sesuai hasil</span>
             </span>
           </div>
-          <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          <div className="mt-2.5 grid grid-cols-1 gap-[10px] sm:mt-2 sm:grid-cols-2 sm:gap-1.5">
             {TOPIK_EDUKASI_OPTIONS.map((topik) => {
               const checked = form.topik_edukasi.includes(topik);
               const isRecommended = suggested.includes(topik);
               return (
                 <label
                   key={topik}
-                  className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                  className={`flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-[15px] font-medium sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
                     checked
                       ? "border-[#0F766E] bg-[#E6F5F1] text-[#0A6258]"
                       : isRecommended
@@ -372,7 +372,7 @@ export function Meja5Penyuluhan({
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleTopik(topik)}
-                    className="h-4 w-4 shrink-0 accent-[#0F766E]"
+                    className="h-5 w-5 shrink-0 accent-[#0F766E] sm:h-4 sm:w-4"
                   />
                   <span className="leading-snug">{topik}</span>
                 </label>
@@ -382,13 +382,13 @@ export function Meja5Penyuluhan({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+          <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
             Cara Edukasi
           </label>
           <select
             value={form.cara_edukasi}
             onChange={(e) => setForm({ ...form, cara_edukasi: e.target.value })}
-            className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+            className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
           >
             {CARA_EDUKASI_OPTIONS.map((c) => (
               <option key={c} value={c}>
@@ -400,7 +400,7 @@ export function Meja5Penyuluhan({
       </div>
 
       {/* PMT, Suplemen, Tindak Lanjut & Jadwal Kembali */}
-      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-4 space-y-3">
+      <div className="space-y-[14px] rounded-2xl border border-[#E5DDD0] bg-white p-[14px] sm:space-y-3 sm:p-4">
         <YaTidakToggle
           label="Diberikan PMT (Pemberian Makanan Tambahan)?"
           value={form.pmt}
@@ -409,7 +409,7 @@ export function Meja5Penyuluhan({
 
         {form.pmt === "Ya" ? (
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Jenis PMT
             </label>
             <input
@@ -417,14 +417,14 @@ export function Meja5Penyuluhan({
               value={form.pmt_jenis}
               onChange={(e) => setForm({ ...form, pmt_jenis: e.target.value })}
               placeholder="Contoh: Bubur kacang hijau, telur rebus, susu"
-              className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+              className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
             />
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-[14px] sm:grid-cols-2 sm:gap-3">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Suplemen (opsional)
             </label>
             <input
@@ -432,13 +432,13 @@ export function Meja5Penyuluhan({
               value={form.suplemen}
               onChange={(e) => setForm({ ...form, suplemen: e.target.value })}
               placeholder="Contoh: Vitamin, kalsium, TTD"
-              className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+              className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
             />
           </div>
 
           <div>
-            <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-[#1E3B36]">
-              <CalendarClock className="h-3.5 w-3.5 text-[#0F766E]" />
+            <label className="mb-[6px] flex items-center gap-1.5 text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
+              <CalendarClock className="h-4 w-4 shrink-0 text-[#0F766E] sm:h-3.5 sm:w-3.5" />
               <span>Jadwal Kembali (otomatis 1 bulan)</span>
             </label>
             <input
@@ -447,10 +447,10 @@ export function Meja5Penyuluhan({
               onChange={(e) =>
                 setForm({ ...form, jadwal_kembali: e.target.value })
               }
-              className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+              className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
             />
             {form.jadwal_kembali ? (
-              <p className="mt-1 text-[10px] text-[#546B66]">
+              <p className="mt-1.5 text-[13px] text-[#546B66] sm:mt-1 sm:text-[10px]">
                 {formatTanggalID(form.jadwal_kembali)}
               </p>
             ) : null}
@@ -459,7 +459,7 @@ export function Meja5Penyuluhan({
 
         {rujuk || form.tindak_lanjut_rujuk ? (
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Tindak Lanjut Rujukan
             </label>
             <input
@@ -469,15 +469,15 @@ export function Meja5Penyuluhan({
                 setForm({ ...form, tindak_lanjut_rujuk: e.target.value })
               }
               placeholder="Contoh: Diarahkan kontrol ke Pustu/Puskesmas minggu ini"
-              className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+              className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
             />
           </div>
         ) : null}
 
         {/* Satu Kesepakatan */}
         <div>
-          <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-            <label className="text-xs font-semibold text-[#1E3B36]">
+          <div className="mb-[6px] flex flex-wrap items-center justify-between gap-2 sm:mb-1">
+            <label className="text-[15px] font-medium text-[#1E3B36] sm:text-xs sm:font-semibold">
               Kesepakatan (1 kesepakatan saja)
             </label>
             {semuaSehat ? (
@@ -486,7 +486,7 @@ export function Meja5Penyuluhan({
                 onClick={() =>
                   setForm({ ...form, kesepakatan: SARAN_KESEPAKATAN_SEHAT })
                 }
-                className="text-[11px] font-bold text-[#0F766E] underline"
+                className="text-[13px] font-bold text-[#0F766E] underline sm:text-[11px]"
               >
                 Pakai saran sehat
               </button>
@@ -501,12 +501,12 @@ export function Meja5Penyuluhan({
                 ? SARAN_KESEPAKATAN_SEHAT
                 : "Contoh: Kurangi gorengan & jalan pagi 30 menit 3x seminggu"
             }
-            className="box-border w-full rounded-xl border border-[#D8D0C2] bg-white px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+            className="box-border min-h-[88px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:min-h-0 sm:px-3 sm:py-2 sm:text-sm"
           />
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+          <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
             Keterangan Tambahan
           </label>
           <textarea
@@ -514,7 +514,7 @@ export function Meja5Penyuluhan({
             value={form.keterangan}
             onChange={(e) => setForm({ ...form, keterangan: e.target.value })}
             placeholder="Catatan tambahan (opsional)"
-            className="box-border w-full rounded-xl border border-[#D8D0C2] bg-white px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+            className="box-border min-h-[88px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:min-h-0 sm:px-3 sm:py-2 sm:text-sm"
           />
         </div>
       </div>
@@ -522,7 +522,7 @@ export function Meja5Penyuluhan({
       <button
         type="submit"
         disabled={saving}
-        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60"
+        className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
       >
         {saving ? (
           <>

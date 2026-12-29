@@ -55,28 +55,92 @@ async function callPosyanduApi<T>(
   return json.data;
 }
 
+function parsePosyanduNumber(
+  rawPos: unknown,
+  role: string,
+  username: string
+): number {
+  if (rawPos !== null && rawPos !== undefined && rawPos !== "") {
+    const num = Number(rawPos);
+    if (Number.isFinite(num)) return num;
+    const match = String(rawPos).match(/(\d+)/);
+    if (match) return Number(match[1]);
+  }
+  const roleLower = role.toLowerCase();
+  if (roleLower.includes("kader")) {
+    const uMatch = username.trim().match(/^kader([1-4])$/i);
+    if (uMatch) return Number(uMatch[1]);
+  }
+  return 0;
+}
+
 export async function posyanduLoginApi(
   username: string,
   password: string
 ): Promise<PosyanduAuthSession> {
-  const data = await callPosyanduApi<PosyanduLoginResponseData>(
-    "login",
-    username,
-    password
-  );
-
-  const rawPos = data?.posyandu ?? data?.posyandu_id ?? 0;
-  let posNum = Number(rawPos);
-  if (!Number.isFinite(posNum)) {
-    const match = String(rawPos).match(/(\d+)/);
-    posNum = match ? Number(match[1]) : 0;
+  let res: Response;
+  try {
+    res = await fetch(POSYANDU_API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        username,
+        password,
+        action: "login",
+      }),
+    });
+  } catch {
+    throw new Error(
+      "Tidak dapat terhubung ke server Posyandu. Periksa koneksi internet lalu coba lagi."
+    );
   }
 
+  let json: PosyanduApiResponse<PosyanduLoginResponseData> &
+    Record<string, unknown>;
+  try {
+    json = (await res.json()) as PosyanduApiResponse<PosyanduLoginResponseData> &
+      Record<string, unknown>;
+  } catch {
+    throw new Error(
+      `Respons server Posyandu tidak valid (HTTP ${res.status}).`
+    );
+  }
+
+  if (!json || typeof json !== "object") {
+    throw new Error("Format respons server Posyandu tidak dikenali.");
+  }
+
+  if (!json.ok) {
+    throw new Error(
+      String(
+        json.pesan || json.error || "Username atau password Posyandu salah."
+      )
+    );
+  }
+
+  const rawData =
+    json.data && typeof json.data === "object"
+      ? (json.data as Record<string, unknown>)
+      : json;
+  const userObj =
+    rawData.user && typeof rawData.user === "object"
+      ? (rawData.user as Record<string, unknown>)
+      : rawData;
+
+  const resolvedUsername = String(userObj.username || username);
+  const resolvedRole = String(userObj.role || rawData.role || "kader");
+  const rawPos =
+    userObj.posyandu ??
+    userObj.posyandu_id ??
+    rawData.posyandu ??
+    rawData.posyandu_id;
+  const posNum = parsePosyanduNumber(rawPos, resolvedRole, resolvedUsername);
+
   return {
-    username: String(data?.username || username),
+    username: resolvedUsername,
     password,
-    nama: String(data?.nama || username),
-    role: String(data?.role || "kader"),
+    nama: String(userObj.nama || rawData.nama || resolvedUsername),
+    role: resolvedRole,
     posyandu: posNum,
   };
 }

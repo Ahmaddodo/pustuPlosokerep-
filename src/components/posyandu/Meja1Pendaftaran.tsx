@@ -454,24 +454,24 @@ export function Meja1Pendaftaran({
   }
 
   return (
-    <div className="box-border w-full max-w-full space-y-3">
+    <div className="box-border w-full max-w-full space-y-[14px] sm:space-y-3">
       {/* Bar cari & tombol Sasaran Baru */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-[10px] sm:flex-row sm:items-center sm:gap-2">
         <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7E79]" />
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6B7E79] sm:left-3" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari nama atau NIK sasaran..."
-            className="box-border h-11 w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white pl-9 pr-9 text-sm text-[#162E2A] placeholder:text-[#8A948F] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20"
+            className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white py-[12px] pl-10 pr-11 text-[16px] text-[#162E2A] placeholder:text-[#8A948F] focus:border-[#0F766E] focus:outline-none focus:ring-2 focus:ring-[#0F766E]/20 sm:h-11 sm:py-0 sm:pl-9 sm:pr-9 sm:text-sm"
           />
           {search ? (
             <button
               type="button"
               onClick={() => setSearch("")}
               aria-label="Hapus pencarian"
-              className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[#6B7E79] hover:bg-[#F2EDE3]"
+              className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[#6B7E79] hover:bg-[#F2EDE3] sm:right-1 sm:h-9 sm:w-9"
             >
               <X className="h-4 w-4" />
             </button>
@@ -490,7 +490,7 @@ export function Meja1Pendaftaran({
               setShowNewForm(false);
             }
           }}
-          className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0B5D56]"
+          className="flex h-[52px] w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-semibold text-white transition-colors hover:bg-[#0B5D56] sm:h-11 sm:w-auto sm:text-sm"
         >
           {showNewForm ? <X className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
           <span>{showNewForm ? "Tutup Form" : "Sasaran Baru"}</span>
@@ -500,7 +500,7 @@ export function Meja1Pendaftaran({
       {errorMsg ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-xs font-medium text-[#9E1C2B] sm:text-sm"
+          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-[13px] font-medium text-[#9E1C2B] sm:text-sm"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C62839]" />
           <span className="break-words">{errorMsg}</span>
@@ -512,19 +512,19 @@ export function Meja1Pendaftaran({
         <form
           onSubmit={handleSaveNewSasaran}
           noValidate
-          className="space-y-3 rounded-2xl border border-[#CBE5DF] bg-[#F5FBF9] p-3.5 sm:p-4"
+          className="space-y-[14px] rounded-2xl border border-[#CBE5DF] bg-[#F5FBF9] p-[14px] sm:space-y-3 sm:p-4"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-bold text-[#12332D] sm:text-base">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="text-[17px] font-bold leading-snug text-[#12332D] sm:text-base">
                 Tambah Sasaran Baru (Posyandu {posyandu})
               </h3>
-              <p className="text-[11px] text-[#546B66]">
+              <p className="mt-0.5 text-[13px] text-[#546B66] sm:mt-0 sm:text-[11px]">
                 Draft tersimpan otomatis di HP
               </p>
             </div>
             {umurAuto !== null ? (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#BEE3DA] bg-white px-2.5 py-1 text-xs font-bold text-[#0D6B5F]">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#BEE3DA] bg-white px-2.5 py-1 text-[13px] font-bold text-[#0D6B5F] sm:text-xs">
                 <span>{umurAuto} th</span>
                 {kelompokAuto ? <KelompokBadge kelompok={kelompokAuto} /> : null}
               </span>
@@ -532,9 +532,9 @@ export function Meja1Pendaftaran({
           </div>
 
           <AccordionSection title="Identitas Diri" defaultOpen>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-[14px] sm:grid-cols-2 sm:gap-3">
               <div className="min-w-0 sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
                   Nama Lengkap *
                 </label>
                 <input
@@ -548,12 +548,12 @@ export function Meja1Pendaftaran({
                     setForm((prev) => ({ ...prev, nama: val }));
                   }}
                   placeholder="Nama sesuai KTP"
-                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                  className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 />
               </div>
 
               <div className="min-w-0">
-                <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
                   NIK
                 </label>
                 <input
@@ -567,12 +567,12 @@ export function Meja1Pendaftaran({
                     setForm((prev) => ({ ...prev, nik: val }));
                   }}
                   placeholder="16 digit NIK"
-                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 font-mono text-sm focus:border-[#0F766E] focus:outline-none"
+                  className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] font-mono text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 />
               </div>
 
               <div className="min-w-0">
-                <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
                   Tanggal Lahir *
                 </label>
                 <input
@@ -589,20 +589,20 @@ export function Meja1Pendaftaran({
                       tanggal_lahir: val ? toISODateOnly(val) : "",
                     }));
                   }}
-                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                  className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 />
                 {umurAuto !== null && umurAuto < 18 ? (
-                  <p className="mt-1 text-[11px] font-semibold text-[#B4233D]">
+                  <p className="mt-1.5 text-[13px] font-semibold text-[#B4233D] sm:mt-1 sm:text-[11px]">
                     Hanya untuk usia ≥18 tahun (Dewasa / Lansia).
                   </p>
                 ) : null}
               </div>
 
               <div className="min-w-0">
-                <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
                   Jenis Kelamin *
                 </label>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-[10px] sm:gap-1.5">
                   {(
                     [
                       { id: "L", label: "Laki-laki" },
@@ -615,7 +615,7 @@ export function Meja1Pendaftaran({
                       onClick={() =>
                         setForm((prev) => ({ ...prev, jenis_kelamin: opt.id }))
                       }
-                      className={`h-11 rounded-xl border text-xs font-bold ${
+                      className={`min-h-[48px] rounded-xl border px-3 text-[15px] font-bold sm:h-11 sm:min-h-0 sm:px-2 sm:text-xs ${
                         form.jenis_kelamin === opt.id
                           ? "border-[#0F766E] bg-[#0F766E] text-white"
                           : "border-[#D8D0C2] bg-white text-[#3D5550]"
@@ -628,7 +628,7 @@ export function Meja1Pendaftaran({
               </div>
 
               <div className="min-w-0">
-                <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
                   No HP
                 </label>
                 <input
@@ -640,12 +640,12 @@ export function Meja1Pendaftaran({
                     setForm((prev) => ({ ...prev, no_hp: val }));
                   }}
                   placeholder="08xxxxxxxxxx"
-                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                  className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 />
               </div>
 
               <div className="min-w-0">
-                <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
                   Alamat
                 </label>
                 <input
@@ -656,12 +656,12 @@ export function Meja1Pendaftaran({
                     setForm((prev) => ({ ...prev, alamat: val }));
                   }}
                   placeholder="Dusun / Jalan"
-                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                  className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 />
               </div>
 
               <div className="min-w-0">
-                <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
                   RT / RW
                 </label>
                 <input
@@ -672,12 +672,12 @@ export function Meja1Pendaftaran({
                     setForm((prev) => ({ ...prev, rt_rw: val }));
                   }}
                   placeholder="Contoh: 02/01"
-                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                  className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 />
               </div>
 
               <div className="min-w-0">
-                <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
                   Status Perkawinan
                 </label>
                 <select
@@ -686,7 +686,7 @@ export function Meja1Pendaftaran({
                     const val = e.target.value;
                     setForm((prev) => ({ ...prev, status_perkawinan: val }));
                   }}
-                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                  className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 >
                   <option value="">Pilih status</option>
                   <option value="Belum Kawin">Belum Kawin</option>
@@ -697,7 +697,7 @@ export function Meja1Pendaftaran({
               </div>
 
               <div className="min-w-0">
-                <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
                   Pekerjaan
                 </label>
                 <input
@@ -708,25 +708,25 @@ export function Meja1Pendaftaran({
                     setForm((prev) => ({ ...prev, pekerjaan: val }));
                   }}
                   placeholder="Contoh: IRT, Petani, Swasta"
-                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                  className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 />
               </div>
             </div>
           </AccordionSection>
 
           <AccordionSection title="Riwayat Penyakit Keluarga & Diri">
-            <div className="space-y-4">
+            <div className="space-y-[14px] sm:space-y-4">
               <div>
-                <p className="mb-2 text-xs font-bold text-[#1E3B36]">
+                <p className="mb-[6px] text-[15px] font-medium text-[#1E3B36] sm:mb-2 sm:text-xs sm:font-bold">
                   Riwayat Penyakit Keluarga
                 </p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-3 sm:gap-2">
                   {PENYAKIT_OPTIONS.map((p) => {
                     const checked = form.riwayat_keluarga.includes(p);
                     return (
                       <label
                         key={`kel-${p}`}
-                        className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                        className={`flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-[15px] font-medium transition-colors sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
                           checked
                             ? "border-[#0F766E] bg-[#E6F5F1] text-[#0A6258]"
                             : "border-[#D8D0C2] bg-white text-[#3D5550]"
@@ -736,7 +736,7 @@ export function Meja1Pendaftaran({
                           type="checkbox"
                           checked={checked}
                           onChange={() => togglePenyakit("riwayat_keluarga", p)}
-                          className="h-4 w-4 accent-[#0F766E]"
+                          className="h-5 w-5 shrink-0 accent-[#0F766E] sm:h-4 sm:w-4"
                         />
                         <span>{p}</span>
                       </label>
@@ -746,16 +746,16 @@ export function Meja1Pendaftaran({
               </div>
 
               <div>
-                <p className="mb-2 text-xs font-bold text-[#1E3B36]">
+                <p className="mb-[6px] text-[15px] font-medium text-[#1E3B36] sm:mb-2 sm:text-xs sm:font-bold">
                   Riwayat Penyakit Diri Sendiri
                 </p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-3 sm:gap-2">
                   {PENYAKIT_OPTIONS.map((p) => {
                     const checked = form.riwayat_diri.includes(p);
                     return (
                       <label
                         key={`diri-${p}`}
-                        className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                        className={`flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-[15px] font-medium transition-colors sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
                           checked
                             ? "border-[#A83B64] bg-[#FCE8EF] text-[#9A2F58]"
                             : "border-[#D8D0C2] bg-white text-[#3D5550]"
@@ -765,7 +765,7 @@ export function Meja1Pendaftaran({
                           type="checkbox"
                           checked={checked}
                           onChange={() => togglePenyakit("riwayat_diri", p)}
-                          className="h-4 w-4 accent-[#A83B64]"
+                          className="h-5 w-5 shrink-0 accent-[#A83B64] sm:h-4 sm:w-4"
                         />
                         <span>{p}</span>
                       </label>
@@ -777,7 +777,7 @@ export function Meja1Pendaftaran({
           </AccordionSection>
 
           <AccordionSection title="Perilaku Berisiko">
-            <div className="space-y-2">
+            <div className="space-y-[10px] sm:space-y-2">
               <YaTidakToggle
                 label="Merokok / terpapar asap rokok"
                 value={form.merokok}
@@ -808,7 +808,7 @@ export function Meja1Pendaftaran({
           <button
             type="submit"
             disabled={savingNew}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60"
+            className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
           >
             {savingNew ? (
               <>
@@ -826,24 +826,24 @@ export function Meja1Pendaftaran({
       ) : null}
 
       {/* Daftar sasaran posyandu */}
-      <div className="space-y-2">
-        <p className="text-xs font-semibold text-[#546B66]">
+      <div className="space-y-2.5 sm:space-y-2">
+        <p className="text-[13px] font-semibold text-[#546B66] sm:text-xs">
           Daftar sasaran Posyandu {posyandu} ({filtered.length} orang) — ketuk untuk daftar ke Meja 2
         </p>
 
         {loadingSasaran ? (
-          <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E5DDD0] bg-white py-8 text-sm text-[#546B66]">
+          <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E5DDD0] bg-white py-8 text-[15px] text-[#546B66] sm:text-sm">
             <Loader2 className="h-4 w-4 animate-spin text-[#0F766E]" />
             <span>Memuat daftar sasaran...</span>
           </div>
         ) : filtered.length === 0 ? (
-          <div className="rounded-2xl border border-[#E5DDD0] bg-white px-4 py-8 text-center text-sm text-[#546B66]">
+          <div className="rounded-2xl border border-[#E5DDD0] bg-white px-4 py-8 text-center text-[15px] text-[#546B66] sm:text-sm">
             {search
               ? "Tidak ada sasaran yang cocok dengan pencarian."
               : "Belum ada data sasaran untuk Posyandu ini. Ketuk Sasaran Baru untuk menambahkan."}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-2">
             {filtered.map((s) => {
               const umur =
                 s.umur !== undefined && s.umur !== ""
@@ -859,7 +859,7 @@ export function Meja1Pendaftaran({
               return (
                 <div
                   key={s.id_sasaran}
-                  className={`flex w-full flex-col gap-2.5 rounded-2xl border p-3 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+                  className={`flex min-h-[56px] w-full flex-col gap-2.5 rounded-2xl border p-[14px] transition-colors sm:flex-row sm:items-center sm:justify-between sm:p-3 ${
                     sudahHariIni
                       ? "border-[#BEE3DA] bg-[#F2FBF8]"
                       : "border-[#E5DDD0] bg-white"
@@ -867,12 +867,12 @@ export function Meja1Pendaftaran({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-sm font-bold text-[#12332D] break-words">
+                      <span className="text-[16px] font-bold leading-snug text-[#12332D] break-words sm:text-sm">
                         {s.nama}
                       </span>
                       {kelompok ? <KelompokBadge kelompok={kelompok} /> : null}
                     </div>
-                    <p className="mt-0.5 text-xs text-[#546B66]">
+                    <p className="mt-1 text-[13px] text-[#546B66] sm:mt-0.5 sm:text-xs">
                       {s.nik ? <span className="font-mono">{s.nik} · </span> : null}
                       <span>{s.jenis_kelamin === "L" ? "L" : s.jenis_kelamin === "P" ? "P" : s.jenis_kelamin || "-"}</span>
                       {umur !== null && Number.isFinite(umur) ? <span> · {umur} th</span> : null}
@@ -881,12 +881,12 @@ export function Meja1Pendaftaran({
 
                   <div className="flex shrink-0 items-center">
                     {busy ? (
-                      <span className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-xs font-bold text-[#0F766E] sm:w-auto">
+                      <span className="inline-flex h-[52px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0F766E] sm:h-11 sm:w-auto sm:text-xs">
                         <Loader2 className="h-4 w-4 animate-spin" />
                         <span>Mendaftarkan...</span>
                       </span>
                     ) : sudahHariIni ? (
-                      <span className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-xs font-bold text-[#0D6B5F] sm:w-auto">
+                      <span className="inline-flex h-[52px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0D6B5F] sm:h-11 sm:w-auto sm:text-xs">
                         <CheckCircle2 className="h-4 w-4" />
                         <span>Terdaftar Hari Ini</span>
                       </span>
@@ -894,7 +894,7 @@ export function Meja1Pendaftaran({
                       <button
                         type="button"
                         onClick={() => handleRegister(s)}
-                        className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#0F766E] px-3.5 text-xs font-bold text-white transition-colors hover:bg-[#0B5D56] sm:w-auto"
+                        className="inline-flex h-[52px] w-full items-center justify-center rounded-xl bg-[#0F766E] px-3.5 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] sm:h-11 sm:w-auto sm:text-xs"
                       >
                         Daftarkan Hari Ini
                       </button>

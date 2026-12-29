@@ -29,6 +29,26 @@ export interface LoginData {
   user: UserInfo;
 }
 
+export interface UnifiedSessionStok {
+  role: string;
+  token: string;
+  user: UserInfo;
+}
+
+export interface UnifiedSessionPosyandu {
+  role: string;
+  posyandu: number; // 0 = semua posyandu (admin/perawat/bidan), 1-4 = kader
+  nama: string;
+}
+
+export interface UnifiedSession {
+  username: string;
+  password: string;
+  stok: UnifiedSessionStok | null;
+  posyandu: UnifiedSessionPosyandu | null;
+  posyanduError?: string | null;
+}
+
 export interface StokBatch {
   id_batch: string;
   id_obat: string;

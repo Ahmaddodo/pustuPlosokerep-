@@ -15,19 +15,14 @@ import {
 } from "lucide-react";
 import { loginApi } from "../api";
 import { posyanduLoginApi } from "../posyanduApi";
-import type { LoginData } from "../types";
-import type { PosyanduAuthSession } from "../posyanduTypes";
+import type { UnifiedSession } from "../types";
 import bannerIlp from "../assets/banner-ilp.webp";
 import type { PWAState } from "../hooks/usePWA";
 import { PWAInstallCard } from "./PWAInstallUI";
-
-export interface CombinedLoginResult {
-  stok: LoginData | null;
-  posyandu: PosyanduAuthSession | null;
-}
+import { resolveLoginErrorMessage } from "../utils/session";
 
 interface LoginViewProps {
-  onLoginSuccess: (data: CombinedLoginResult) => void;
+  onLoginSuccess: (session: UnifiedSession) => void;
   pwa?: PWAState;
 }
 
@@ -89,26 +84,42 @@ export function LoginView({ onLoginSuccess, pwa }: LoginViewProps) {
         stokResult.status === "fulfilled" ? stokResult.value : null;
       const posyanduData =
         posyanduResult.status === "fulfilled" ? posyanduResult.value : null;
+      const stokErr =
+        stokResult.status === "rejected" && stokResult.reason instanceof Error
+          ? stokResult.reason.message
+          : "";
+      const posErr =
+        posyanduResult.status === "rejected" &&
+        posyanduResult.reason instanceof Error
+          ? posyanduResult.reason.message
+          : "";
 
       if (!stokData && !posyanduData) {
-        const stokErr =
-          stokResult.status === "rejected" && stokResult.reason instanceof Error
-            ? stokResult.reason.message
-            : "";
-        const posErr =
-          posyanduResult.status === "rejected" &&
-          posyanduResult.reason instanceof Error
-            ? posyanduResult.reason.message
-            : "";
-        setError(
-          stokErr ||
-            posErr ||
-            "Username atau password salah. Silakan coba lagi."
-        );
+        setError(resolveLoginErrorMessage(stokErr, posErr));
         return;
       }
 
-      onLoginSuccess({ stok: stokData, posyandu: posyanduData });
+      const unifiedSession: UnifiedSession = {
+        username: stokData?.user.username || posyanduData?.username || u,
+        password,
+        stok: stokData
+          ? {
+              role: stokData.user.role,
+              token: stokData.token,
+              user: stokData.user,
+            }
+          : null,
+        posyandu: posyanduData
+          ? {
+              role: posyanduData.role,
+              posyandu: posyanduData.posyandu,
+              nama: posyanduData.nama,
+            }
+          : null,
+        posyanduError: posyanduData ? null : posErr || null,
+      };
+
+      onLoginSuccess(unifiedSession);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Gagal masuk. Silakan coba lagi."

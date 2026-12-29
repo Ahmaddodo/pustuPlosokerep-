@@ -360,25 +360,25 @@ export function Meja4Pelayanan({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="box-border w-full max-w-full space-y-3">
+    <form onSubmit={handleSubmit} className="box-border w-full max-w-full space-y-[14px] sm:space-y-3">
       {/* Header */}
-      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-4">
+      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-[14px] sm:p-4">
         <button
           type="button"
           onClick={onCancel}
-          className="mb-2 inline-flex h-11 items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3 text-xs font-semibold text-[#3D5550] hover:bg-[#F0EAE0]"
+          className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
         >
           <ArrowLeft className="h-4 w-4" />
           <span>Kembali ke Antrian</span>
         </button>
         <div className="flex flex-wrap items-center gap-1.5">
-          <h2 className="text-base font-bold text-[#12332D] sm:text-lg break-words">
+          <h2 className="text-[17px] font-bold leading-snug text-[#12332D] sm:text-lg break-words">
             {item.nama || item.id_sasaran}
           </h2>
           <JenisBadge jenis={jenisKunjungan} />
           <KelompokBadge kelompok={item.kelompok} />
         </div>
-        <p className="mt-0.5 text-xs text-[#546B66]">
+        <p className="mt-1 text-[13px] text-[#546B66] sm:mt-0.5 sm:text-xs">
           Meja 4 ·{" "}
           {isLama
             ? "Kunjungan Lama (Penilaian aktif, lab opsional, konsultasi & keputusan rujuk — PUMA/TBC/SKILAS/AKS tidak diulang)"
@@ -396,7 +396,7 @@ export function Meja4Pelayanan({
       {errorMsg ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-xs font-medium text-[#9E1C2B] sm:text-sm"
+          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-[13px] font-medium text-[#9E1C2B] sm:text-sm"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C62839]" />
           <span className="break-words">{errorMsg}</span>
@@ -413,9 +413,9 @@ export function Meja4Pelayanan({
         }
         defaultOpen
       >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-[14px] sm:grid-cols-3 sm:gap-3">
           <div className="min-w-0">
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Gula Darah Sewaktu (mg/dL)
             </label>
             <input
@@ -424,7 +424,7 @@ export function Meja4Pelayanan({
               value={form.gds}
               onChange={(e) => setForm({ ...form, gds: e.target.value })}
               placeholder="Contoh: 110"
-              className={`box-border h-12 w-full rounded-xl border px-3 font-mono text-base font-bold focus:outline-none ${
+              className={`box-border h-[52px] w-full max-w-full rounded-xl border px-[14px] py-[12px] font-mono text-[16px] font-bold focus:outline-none sm:h-12 sm:px-3 sm:py-0 sm:text-base ${
                 gdsPrev.isTinggi
                   ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B]"
                   : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
@@ -432,7 +432,7 @@ export function Meja4Pelayanan({
             />
             {form.gds ? (
               <p
-                className={`mt-1 text-[11px] font-bold ${
+                className={`mt-1.5 text-[13px] font-bold sm:mt-1 sm:text-[11px] ${
                   gdsPrev.isTinggi ? "text-[#B4233D]" : "text-[#0D6B5F]"
                 }`}
               >
@@ -442,7 +442,7 @@ export function Meja4Pelayanan({
           </div>
 
           <div className="min-w-0">
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Kolesterol Total (mg/dL)
             </label>
             <input
@@ -451,7 +451,7 @@ export function Meja4Pelayanan({
               value={form.kolesterol}
               onChange={(e) => setForm({ ...form, kolesterol: e.target.value })}
               placeholder="Contoh: 185"
-              className={`box-border h-12 w-full rounded-xl border px-3 font-mono text-base font-bold focus:outline-none ${
+              className={`box-border h-[52px] w-full max-w-full rounded-xl border px-[14px] py-[12px] font-mono text-[16px] font-bold focus:outline-none sm:h-12 sm:px-3 sm:py-0 sm:text-base ${
                 kolPrev.isTinggi
                   ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B]"
                   : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
@@ -459,7 +459,7 @@ export function Meja4Pelayanan({
             />
             {form.kolesterol ? (
               <p
-                className={`mt-1 text-[11px] font-bold ${
+                className={`mt-1.5 text-[13px] font-bold sm:mt-1 sm:text-[11px] ${
                   kolPrev.isTinggi ? "text-[#B4233D]" : "text-[#0D6B5F]"
                 }`}
               >
@@ -469,7 +469,7 @@ export function Meja4Pelayanan({
           </div>
 
           <div className="min-w-0">
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Asam Urat (mg/dL)
             </label>
             <input
@@ -479,7 +479,7 @@ export function Meja4Pelayanan({
               value={form.asam_urat}
               onChange={(e) => setForm({ ...form, asam_urat: e.target.value })}
               placeholder="Contoh: 5.5"
-              className={`box-border h-12 w-full rounded-xl border px-3 font-mono text-base font-bold focus:outline-none ${
+              className={`box-border h-[52px] w-full max-w-full rounded-xl border px-[14px] py-[12px] font-mono text-[16px] font-bold focus:outline-none sm:h-12 sm:px-3 sm:py-0 sm:text-base ${
                 auPrev.isTinggi
                   ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B]"
                   : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
@@ -487,7 +487,7 @@ export function Meja4Pelayanan({
             />
             {form.asam_urat ? (
               <p
-                className={`mt-1 text-[11px] font-bold ${
+                className={`mt-1.5 text-[13px] font-bold sm:mt-1 sm:text-[11px] ${
                   auPrev.isTinggi ? "text-[#B4233D]" : "text-[#0D6B5F]"
                 }`}
               >
@@ -502,7 +502,7 @@ export function Meja4Pelayanan({
       {!isLama ? (
         <>
           <AccordionSection title="Kontrasepsi & Faktor Risiko PTM">
-            <div className="space-y-3">
+            <div className="space-y-[14px] sm:space-y-3">
               <YaTidakToggle
                 label="Sedang menggunakan kontrasepsi / KB?"
                 value={form.kontrasepsi}
@@ -510,7 +510,7 @@ export function Meja4Pelayanan({
               />
               {form.kontrasepsi === "Ya" ? (
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+                  <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
                     Jenis Kontrasepsi
                   </label>
                   <input
@@ -520,22 +520,22 @@ export function Meja4Pelayanan({
                       setForm({ ...form, jenis_kontrasepsi: e.target.value })
                     }
                     placeholder="Contoh: Suntik, Pil, IUD, Implan"
-                    className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                    className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                   />
                 </div>
               ) : null}
 
               <div>
-                <p className="mb-2 text-xs font-bold text-[#1E3B36]">
+                <p className="mb-[6px] text-[15px] font-medium text-[#1E3B36] sm:mb-2 sm:text-xs sm:font-bold">
                   Wawancara Faktor Risiko PTM
                 </p>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-2 sm:gap-1.5">
                   {FAKTOR_RISIKO_OPTIONS.map((opt) => {
                     const checked = form.faktor_risiko_pilihan.includes(opt);
                     return (
                       <label
                         key={opt}
-                        className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
+                        className={`flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-[15px] font-medium sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
                           checked
                             ? "border-[#0F766E] bg-[#E6F5F1] text-[#0A6258]"
                             : "border-[#D8D0C2] bg-white text-[#3D5550]"
@@ -545,7 +545,7 @@ export function Meja4Pelayanan({
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleFaktor(opt)}
-                          className="h-4 w-4 accent-[#0F766E]"
+                          className="h-5 w-5 shrink-0 accent-[#0F766E] sm:h-4 sm:w-4"
                         />
                         <span>{opt}</span>
                       </label>
@@ -559,14 +559,14 @@ export function Meja4Pelayanan({
                     setForm({ ...form, faktor_risiko_teks: e.target.value })
                   }
                   placeholder="Catatan faktor risiko lainnya (opsional)"
-                  className="mt-2 box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm focus:border-[#0F766E] focus:outline-none"
+                  className="mt-[10px] box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:mt-2 sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 />
               </div>
             </div>
           </AccordionSection>
 
           <AccordionSection title="Tes Indera (Mata & Telinga)">
-            <div className="space-y-2">
+            <div className="space-y-[10px] sm:space-y-2">
               <NormalGangguanToggle
                 label="Tes hitung jari mata kanan"
                 value={form.mata_kanan}
@@ -596,7 +596,7 @@ export function Meja4Pelayanan({
               subtitle="Khusus umur ≥40 tahun & merokok"
               badge={
                 <span
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                  className={`rounded-md px-2 py-0.5 text-[13px] font-bold sm:text-[11px] ${
                     pumaPrev.rujuk
                       ? "bg-[#FDECEE] text-[#B4233D]"
                       : "bg-[#E7F5F1] text-[#0D6B5F]"
@@ -606,12 +606,12 @@ export function Meja4Pelayanan({
                 </span>
               }
             >
-              <div className="space-y-2">
-                <div className="rounded-xl border border-[#ECE4D8] bg-[#FCFBF8] p-2.5">
-                  <p className="mb-2 text-xs font-semibold text-[#162E2A]">
+              <div className="space-y-[10px] sm:space-y-2">
+                <div className="rounded-xl border border-[#ECE4D8] bg-[#FCFBF8] p-3 sm:p-2.5">
+                  <p className="mb-[6px] text-[15px] font-medium text-[#162E2A] sm:mb-2 sm:text-xs sm:font-semibold">
                     Bungkus rokok per tahun
                   </p>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-3 gap-[8px] sm:gap-1.5">
                     {(
                       [
                         { v: "0", l: "Tidak / <20 (0)" },
@@ -628,7 +628,7 @@ export function Meja4Pelayanan({
                             puma: { ...form.puma, rokok: opt.v },
                           })
                         }
-                        className={`min-h-11 rounded-xl border px-2 py-1.5 text-[11px] font-bold ${
+                        className={`min-h-[48px] rounded-xl border px-1.5 py-2 text-[13px] font-bold leading-tight sm:min-h-11 sm:px-2 sm:py-1.5 sm:text-[11px] ${
                           form.puma.rokok === opt.v
                             ? "border-[#0F766E] bg-[#0F766E] text-white"
                             : "border-[#D8D0C2] bg-white text-[#3D5550]"
@@ -678,7 +678,7 @@ export function Meja4Pelayanan({
                   warnWhenYa
                 />
                 {pumaPrev.rujuk ? (
-                  <p className="flex items-center gap-1.5 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3 py-2 text-xs font-bold text-[#9E1C2B]">
+                  <p className="flex items-center gap-1.5 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3 py-2 text-[13px] font-bold text-[#9E1C2B] sm:text-xs">
                     <AlertTriangle className="h-4 w-4 shrink-0" />
                     <span>Skor PUMA &gt; 6: Tandai rujuk.</span>
                   </p>
@@ -692,7 +692,7 @@ export function Meja4Pelayanan({
             subtitle="≥2 jawaban Ya ditandai rujuk"
             badge={
               <span
-                className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                className={`rounded-md px-2 py-0.5 text-[13px] font-bold sm:text-[11px] ${
                   tbcPrev.rujuk
                     ? "bg-[#FDECEE] text-[#B4233D]"
                     : "bg-[#E7F5F1] text-[#0D6B5F]"
@@ -702,7 +702,7 @@ export function Meja4Pelayanan({
               </span>
             }
           >
-            <div className="space-y-2">
+            <div className="space-y-[10px] sm:space-y-2">
               <YaTidakToggle
                 label="Batuk terus menerus"
                 value={form.tbc.batuk}
@@ -741,7 +741,7 @@ export function Meja4Pelayanan({
                 subtitle="1 jawaban Ya ditandai rujuk"
                 badge={
                   <span
-                    className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                    className={`rounded-md px-2 py-0.5 text-[13px] font-bold sm:text-[11px] ${
                       skilasPrev.rujuk
                         ? "bg-[#FDECEE] text-[#B4233D]"
                         : "bg-[#E7F5F1] text-[#0D6B5F]"
@@ -751,7 +751,7 @@ export function Meja4Pelayanan({
                   </span>
                 }
               >
-                <div className="space-y-2">
+                <div className="space-y-[10px] sm:space-y-2">
                   {SKILAS_ITEMS.map((sk) => (
                     <YaTidakToggle
                       key={sk.key}
@@ -775,7 +775,7 @@ export function Meja4Pelayanan({
                 badge={
                   aksPrev.filledCount > 0 ? (
                     <span
-                      className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                      className={`rounded-md px-2 py-0.5 text-[13px] font-bold sm:text-[11px] ${
                         aksPrev.isTidakMandiri
                           ? "bg-[#FEF6E0] text-[#9A6200]"
                           : "bg-[#E7F5F1] text-[#0D6B5F]"
@@ -786,13 +786,13 @@ export function Meja4Pelayanan({
                   ) : null
                 }
               >
-                <div className="space-y-2.5">
+                <div className="space-y-[14px] sm:space-y-2.5">
                   {AKS_ITEMS.map((it) => (
                     <div
                       key={it.key}
-                      className="rounded-xl border border-[#ECE4D8] bg-[#FCFBF8] p-2.5"
+                      className="rounded-xl border border-[#ECE4D8] bg-[#FCFBF8] p-3 sm:p-2.5"
                     >
-                      <label className="mb-1.5 block text-xs font-semibold text-[#162E2A]">
+                      <label className="mb-[6px] block text-[15px] font-medium text-[#162E2A] sm:mb-1.5 sm:text-xs sm:font-semibold">
                         {it.label}
                       </label>
                       <select
@@ -803,7 +803,7 @@ export function Meja4Pelayanan({
                             aks: { ...form.aks, [it.key]: e.target.value },
                           })
                         }
-                        className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-xs font-medium text-[#12332D] focus:border-[#0F766E] focus:outline-none sm:text-sm"
+                        className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] font-medium text-[#12332D] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                       >
                         <option value="">Pilih skor...</option>
                         {it.options.map((opt) => (
@@ -827,9 +827,9 @@ export function Meja4Pelayanan({
         subtitle="Rujukan ditetapkan hanya di Meja 4"
         defaultOpen={isLama}
       >
-        <div className="space-y-3">
+        <div className="space-y-[14px] sm:space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Keluhan Pasien
             </label>
             <textarea
@@ -837,12 +837,12 @@ export function Meja4Pelayanan({
               value={form.keluhan}
               onChange={(e) => setForm({ ...form, keluhan: e.target.value })}
               placeholder="Contoh: Pusing, pegal, batuk, atau tidak ada keluhan"
-              className="box-border w-full rounded-xl border border-[#D8D0C2] bg-white px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+              className="box-border min-h-[88px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:min-h-0 sm:px-3 sm:py-2 sm:text-sm"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Penilaian Petugas
             </label>
             <textarea
@@ -850,12 +850,12 @@ export function Meja4Pelayanan({
               value={form.penilaian}
               onChange={(e) => setForm({ ...form, penilaian: e.target.value })}
               placeholder="Penilaian kondisi kesehatan hari ini"
-              className="box-border w-full rounded-xl border border-[#D8D0C2] bg-white px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+              className="box-border min-h-[88px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:min-h-0 sm:px-3 sm:py-2 sm:text-sm"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Hasil Konsultasi / Tindak Lanjut
             </label>
             <textarea
@@ -865,7 +865,7 @@ export function Meja4Pelayanan({
                 setForm({ ...form, hasil_konsultasi: e.target.value })
               }
               placeholder="Rencana terapi, anjuran kontrol, atau edukasi khusus"
-              className="box-border w-full rounded-xl border border-[#D8D0C2] bg-white px-3 py-2 text-sm focus:border-[#0F766E] focus:outline-none"
+              className="box-border min-h-[88px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:min-h-0 sm:px-3 sm:py-2 sm:text-sm"
             />
           </div>
 
@@ -884,7 +884,7 @@ export function Meja4Pelayanan({
 
           {form.rujuk_manual === "Ya" ? (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#9E1C2B]">
+              <label className="mb-[6px] block text-[15px] font-medium text-[#9E1C2B] sm:mb-1 sm:text-xs sm:font-semibold">
                 Alasan Rujuk Manual *
               </label>
               <input
@@ -895,7 +895,7 @@ export function Meja4Pelayanan({
                   setForm({ ...form, alasan_rujuk_manual: e.target.value })
                 }
                 placeholder="Tuliskan alasan rujukan..."
-                className="box-border h-11 w-full rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3 text-sm text-[#9E1C2B] focus:border-[#C62839] focus:outline-none"
+                className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-[14px] py-[12px] text-[16px] text-[#9E1C2B] focus:border-[#C62839] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
               />
             </div>
           ) : null}
@@ -905,7 +905,7 @@ export function Meja4Pelayanan({
       <button
         type="submit"
         disabled={saving}
-        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60"
+        className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
       >
         {saving ? (
           <>

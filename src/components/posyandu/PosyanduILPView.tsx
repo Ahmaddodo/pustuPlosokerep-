@@ -282,38 +282,38 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   return (
     <div className="box-border w-full max-w-full min-w-0 space-y-3 overflow-x-clip lg:overflow-x-visible">
       {/* Header & kontrol Posyandu + Tanggal */}
-      <section className="box-border w-full max-w-full rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-5">
+      <section className="box-border w-full max-w-full rounded-2xl border border-[#E5DDD0] bg-white p-[14px] sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FCE8EF] text-[#A83B64]">
                 <HeartHandshake className="h-5 w-5" />
               </span>
-              <h1 className="text-lg font-extrabold tracking-tight text-[#12332D] sm:text-2xl">
+              <h1 className="text-[20px] font-extrabold leading-tight tracking-tight text-[#12332D] sm:text-2xl">
                 Posyandu ILP
               </h1>
-              <span className="rounded-lg border border-[#F2C9D8] bg-[#FCE8EF] px-2 py-0.5 text-[11px] font-bold text-[#9A2F58]">
+              <span className="rounded-lg border border-[#F2C9D8] bg-[#FCE8EF] px-2 py-0.5 text-[13px] font-bold text-[#9A2F58] sm:text-[11px]">
                 Dewasa &amp; Lansia
               </span>
             </div>
-            <p className="mt-1 text-xs text-[#546B66]">
+            <p className="mt-1 text-[13px] text-[#546B66] sm:text-xs">
               {auth.nama} · {getPosyanduRoleLabel(auth.role)} ·{" "}
               {isKaderLocked ? `Posyandu ${posyanduNum}` : "Semua Posyandu (1–4)"}
             </p>
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-12">
+        <div className="mt-3.5 grid grid-cols-1 gap-[14px] sm:mt-3 sm:grid-cols-12 sm:gap-2">
           <div className="min-w-0 sm:col-span-5">
-            <label className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-[#3D5550]">
+            <label className="mb-[6px] flex items-center gap-1 text-[15px] font-medium text-[#3D5550] sm:mb-1 sm:text-[11px] sm:font-semibold">
               <span>Posyandu</span>
-              {isKaderLocked ? <Lock className="h-3 w-3 text-[#A83B64]" /> : null}
+              {isKaderLocked ? <Lock className="h-3.5 w-3.5 text-[#A83B64] sm:h-3 sm:w-3" /> : null}
             </label>
             <select
               value={posyandu}
               disabled={isKaderLocked}
               onChange={(e) => setPosyandu(Number(e.target.value))}
-              className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3 text-sm font-semibold text-[#12332D] focus:border-[#0F766E] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:bg-[#F3EFE6] disabled:text-[#546B66]"
+              className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-[14px] py-[12px] text-[16px] font-semibold text-[#12332D] focus:border-[#0F766E] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:bg-[#F3EFE6] disabled:text-[#546B66] sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
             >
               {POSYANDU_LIST.map((num) => (
                 <option key={num} value={num}>
@@ -324,7 +324,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
           </div>
 
           <div className="min-w-0 sm:col-span-4">
-            <label className="mb-1 block text-[11px] font-semibold text-[#3D5550]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#3D5550] sm:mb-1 sm:text-[11px] sm:font-semibold">
               Tanggal Pelayanan
             </label>
             <input
@@ -332,7 +332,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
               value={tanggal}
               max={todayISO}
               onChange={(e) => handleDateChange(e.target.value)}
-              className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3 text-sm font-semibold text-[#12332D] focus:border-[#0F766E] focus:bg-white focus:outline-none"
+              className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-[14px] py-[12px] text-[16px] font-semibold text-[#12332D] focus:border-[#0F766E] focus:bg-white focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
             />
           </div>
 
@@ -344,7 +344,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                 loadAntrian();
               }}
               disabled={loadingAntrian || loadingSasaran}
-              className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-[#CBE5DF] bg-[#F2FBF8] px-3 text-xs font-bold text-[#0D6B5F] transition-colors hover:bg-[#E6F5F1] disabled:opacity-60 sm:text-sm"
+              className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl border border-[#CBE5DF] bg-[#F2FBF8] px-3 text-[16px] font-bold text-[#0D6B5F] transition-colors hover:bg-[#E6F5F1] disabled:opacity-60 sm:h-11 sm:text-sm"
             >
               <RefreshCw
                 className={`h-4 w-4 shrink-0 ${
@@ -359,7 +359,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
         {/* Baris siklus hidup ringkas: pelayanan Dewasa & Lansia langsung terbuka */}
         <div
           aria-label="Siklus hidup Posyandu ILP"
-          className="mt-3 grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap"
+          className="mt-3.5 grid grid-cols-2 gap-2 sm:mt-3 sm:flex sm:flex-wrap sm:gap-1.5"
         >
           {(
             [
@@ -375,7 +375,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
               return (
                 <span
                   key={chip.label}
-                  className="inline-flex min-h-9 items-center justify-center rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] px-2 py-1 text-center text-[11px] font-medium text-[#8A948F] opacity-75"
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-lg border border-[#E5DDD0] bg-[#FAF7F2] px-2 py-1 text-center text-[13px] font-medium text-[#8A948F] opacity-75 sm:min-h-9 sm:text-[11px]"
                 >
                   {chip.label}
                 </span>
@@ -392,7 +392,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                     prev === chip.label ? "semua" : chip.label
                   )
                 }
-                className={`inline-flex min-h-9 items-center justify-center rounded-lg border px-2.5 py-1 text-center text-[11px] font-bold transition-colors ${
+                className={`inline-flex min-h-[48px] items-center justify-center rounded-lg border px-2.5 py-1 text-center text-[15px] font-bold transition-colors sm:min-h-9 sm:text-[11px] ${
                   filterKelompok === chip.label
                     ? chip.label === "Lansia"
                       ? "border-[#A83B64] bg-[#A83B64] text-white"
@@ -414,7 +414,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
       {errorMsg ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-xs font-medium text-[#9E1C2B] sm:text-sm"
+          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-[13px] font-medium text-[#9E1C2B] sm:text-sm"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C62839]" />
           <span className="break-words">{errorMsg}</span>
@@ -436,17 +436,30 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                 setActiveTab(tab.id);
                 setSelectedItem(null);
               }}
-              className={`relative flex min-h-12 flex-col items-center justify-center rounded-xl border px-1 py-1.5 text-center transition-colors ${
+              className={`relative flex min-h-[56px] flex-col items-center justify-center rounded-xl border px-0.5 py-1.5 text-center transition-colors sm:min-h-12 sm:px-1 ${
                 active
                   ? "border-[#0F766E] bg-[#0F766E] text-white shadow-xs"
                   : "border-[#DFD8CA] bg-white text-[#2F4843] hover:bg-[#F5F1E8]"
               }`}
             >
-              <span className="flex items-center justify-center gap-1 text-xs font-bold leading-tight">
+              {tab.count !== null ? (
+                <span
+                  className={`absolute -top-1.5 -right-1 inline-flex min-w-[20px] items-center justify-center rounded-full border border-white px-1 py-0.5 text-[11px] font-extrabold leading-none shadow-xs sm:hidden ${
+                    active
+                      ? "bg-[#A83B64] text-white"
+                      : tab.count > 0
+                        ? "bg-[#FCE8EF] text-[#9A2F58]"
+                        : "bg-[#EFEAE0] text-[#546B66]"
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              ) : null}
+              <span className="flex items-center justify-center gap-1 whitespace-nowrap text-[15px] font-bold leading-tight sm:text-xs">
                 <span>{tab.shortTitle}</span>
                 {tab.count !== null ? (
                   <span
-                    className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1 py-0.5 text-[10px] font-extrabold leading-none ${
+                    className={`hidden min-w-[18px] items-center justify-center rounded-full px-1 py-0.5 text-[10px] font-extrabold leading-none sm:inline-flex ${
                       active
                         ? "bg-white text-[#0F766E]"
                         : tab.count > 0
@@ -459,7 +472,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                 ) : null}
               </span>
               <span
-                className={`mt-0.5 text-[10px] leading-none ${
+                className={`mt-0.5 whitespace-nowrap text-[13px] leading-tight sm:text-[10px] sm:leading-none ${
                   active ? "text-[#D6F0EA]" : "text-[#647B76]"
                 }`}
               >
@@ -522,28 +535,28 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
           />
         )
       ) : (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2 px-0.5">
-            <p className="text-xs font-semibold text-[#546B66]">
+        <div className="space-y-2.5 sm:space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <p className="text-[13px] font-semibold text-[#546B66] sm:text-xs">
               Antrian Meja {activeTab} ({currentQueueList.length}) ·{" "}
               {formatTanggalID(tanggal)}
             </p>
-            <p className="text-[11px] text-[#6B7E79]">
+            <p className="text-[13px] text-[#6B7E79] sm:text-[11px]">
               Meja 3 berjalan otomatis
             </p>
           </div>
 
           {loadingAntrian ? (
-            <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E5DDD0] bg-white py-10 text-sm text-[#546B66]">
+            <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E5DDD0] bg-white py-10 text-[15px] text-[#546B66] sm:text-sm">
               <Loader2 className="h-4 w-4 animate-spin text-[#0F766E]" />
               <span>Memuat antrian...</span>
             </div>
           ) : currentQueueList.length === 0 ? (
-            <div className="rounded-2xl border border-[#E5DDD0] bg-white px-4 py-8 text-center text-sm text-[#546B66]">
+            <div className="rounded-2xl border border-[#E5DDD0] bg-white px-4 py-8 text-center text-[15px] text-[#546B66] sm:text-sm">
               Tidak ada antrian di Meja {activeTab} saat ini.
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-2">
               {currentQueueList.map((item) => {
                 const rujuk = isItemRujuk(item);
                 const alasanRujuk = getAlasanRujuk(item);
@@ -552,7 +565,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                     key={item.id_kunjungan || `${item.id_sasaran}-${activeTab}`}
                     type="button"
                     onClick={() => setSelectedItem(item)}
-                    className={`flex min-h-[72px] w-full items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors ${
+                    className={`flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl border p-[14px] text-left transition-colors sm:min-h-[72px] sm:p-3.5 ${
                       rujuk
                         ? "border-l-4 border-[#F5C2C7] border-l-[#C62839] bg-[#FFF9F9] hover:border-[#C62839]"
                         : "border-[#E5DDD0] bg-white hover:border-[#0F766E]"
@@ -560,13 +573,13 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-bold text-[#12332D] break-words">
+                        <span className="text-[16px] font-bold leading-snug text-[#12332D] break-words sm:text-sm">
                           {item.nama || item.id_sasaran}
                         </span>
                         <JenisBadge jenis={item.jenis_kunjungan} />
                         <KelompokBadge kelompok={item.kelompok} />
                       </div>
-                      <p className="mt-1 text-xs text-[#546B66]">
+                      <p className="mt-1 text-[13px] text-[#546B66] sm:text-xs">
                         {item.umur ? `${item.umur} th · ` : ""}
                         {item.bb ? `BB ${item.bb} kg` : "Belum diukur"}
                         {item.sistol && item.diastol
@@ -574,8 +587,8 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                           : ""}
                       </p>
                       {rujuk ? (
-                        <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[#B4233D]">
-                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                        <p className="mt-1 inline-flex items-center gap-1 text-[13px] font-bold text-[#B4233D] sm:text-[11px]">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 sm:h-3 sm:w-3" />
                           <span className="truncate">
                             Dirujuk{alasanRujuk ? `: ${alasanRujuk}` : ""}
                           </span>
@@ -593,56 +606,56 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
 
       {/* Daftar Selesai Hari Ini */}
       {!selectedItem ? (
-        <section className="rounded-2xl border border-[#CBE5DF] bg-[#F5FBF9] p-3.5 sm:p-4">
+        <section className="rounded-2xl border border-[#CBE5DF] bg-[#F5FBF9] p-[14px] sm:p-4">
           <button
             type="button"
             onClick={() => setShowSelesaiList((p) => !p)}
-            className="flex min-h-11 w-full items-center justify-between gap-2 text-left"
+            className="flex min-h-[48px] w-full items-center justify-between gap-2 text-left sm:min-h-11"
           >
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0D7A6E]" />
-              <h2 className="text-sm font-bold text-[#12332D] sm:text-base">
+              <h2 className="text-[17px] font-bold text-[#12332D] sm:text-base">
                 Selesai Hari Ini ({antrian.selesai.length})
               </h2>
             </div>
-            <span className="text-xs font-semibold text-[#0D6B5F]">
+            <span className="text-[13px] font-semibold text-[#0D6B5F] sm:text-xs">
               {showSelesaiList ? "Sembunyikan" : "Tampilkan"}
             </span>
           </button>
 
           {showSelesaiList ? (
             antrian.selesai.length === 0 ? (
-              <p className="mt-2 text-xs text-[#546B66]">
+              <p className="mt-2 text-[13px] text-[#546B66] sm:text-xs">
                 Belum ada pelayanan yang selesai hari ini.
               </p>
             ) : (
-              <div className="mt-2.5 space-y-2">
+              <div className="mt-2.5 space-y-2.5 sm:space-y-2">
                 {antrian.selesai.map((item) => {
                   const rujuk = isItemRujuk(item);
                   const idK = String(item.id_kunjungan || "");
                   return (
                     <div
                       key={idK || item.id_sasaran}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE8E4] bg-white p-3"
+                      className="flex min-h-[56px] flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE8E4] bg-white p-[14px] sm:min-h-0 sm:p-3"
                     >
                       <button
                         type="button"
                         onClick={() => setViewSelesaiItem(item)}
-                        className="min-w-0 flex-1 text-left"
+                        className="min-h-[44px] min-w-0 flex-1 text-left sm:min-h-0"
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-sm font-bold text-[#12332D] break-words">
+                          <span className="text-[16px] font-bold leading-snug text-[#12332D] break-words sm:text-sm">
                             {item.nama || item.id_sasaran}
                           </span>
                           <JenisBadge jenis={item.jenis_kunjungan} />
                           <KelompokBadge kelompok={item.kelompok} />
                           {rujuk ? (
-                            <span className="rounded-md bg-[#FDECEE] px-1.5 py-0.5 text-[10px] font-bold text-[#B4233D]">
+                            <span className="rounded-md bg-[#FDECEE] px-1.5 py-0.5 text-[13px] font-bold text-[#B4233D] sm:text-[10px]">
                               Dirujuk
                             </span>
                           ) : null}
                         </div>
-                        <p className="mt-0.5 text-xs text-[#546B66]">
+                        <p className="mt-0.5 text-[13px] text-[#546B66] sm:text-xs">
                           TD {item.sistol || "-"}/{item.diastol || "-"} · BB{" "}
                           {item.bb || "-"} kg · GDS {item.gds || "-"}
                         </p>
@@ -654,7 +667,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                           disabled={deletingId === idK}
                           onClick={() => handleDeleteKunjungan(item)}
                           aria-label={`Hapus kunjungan ${item.nama || ""}`}
-                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] text-[#B4233D] hover:bg-[#FDECEE] disabled:opacity-50"
+                          className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] text-[#B4233D] hover:bg-[#FDECEE] disabled:opacity-50 sm:h-11 sm:w-11"
                         >
                           {deletingId === idK ? (
                             <Loader2 className="h-4 w-4 animate-spin" />
@@ -679,13 +692,13 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
           role="dialog"
           aria-modal="true"
         >
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-[#E5DDD0] bg-white p-4 shadow-xl sm:p-5">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-[#E5DDD0] bg-white p-[14px] shadow-xl sm:p-5">
             <div className="mb-3 flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <h3 className="text-base font-bold text-[#12332D] sm:text-lg break-words">
+                <h3 className="text-[17px] font-bold text-[#12332D] break-words sm:text-lg">
                   {viewSelesaiItem.nama || viewSelesaiItem.id_sasaran}
                 </h3>
-                <p className="text-xs text-[#546B66]">
+                <p className="text-[13px] text-[#546B66] sm:text-xs">
                   Kartu Bantu Pelayanan · {formatTanggalID(viewSelesaiItem.tanggal || tanggal)}
                 </p>
               </div>
@@ -700,7 +713,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
             </div>
             <Meja3Ringkasan item={viewSelesaiItem} title="Ringkasan Hasil & Riwayat" />
             {(viewSelesaiItem.kesepakatan || viewSelesaiItem.edukasi || viewSelesaiItem.keterangan) ? (
-              <div className="mt-3 space-y-1.5 rounded-2xl border border-[#E5DDD0] bg-[#FAF7F2] p-3 text-xs text-[#162E2A]">
+              <div className="mt-3 space-y-1.5 rounded-2xl border border-[#E5DDD0] bg-[#FAF7F2] p-[14px] text-[13px] text-[#162E2A] sm:p-3 sm:text-xs">
                 {viewSelesaiItem.edukasi ? (
                   <p><span className="font-bold">Edukasi:</span> {String(viewSelesaiItem.edukasi)}</p>
                 ) : null}
@@ -715,7 +728,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
             <button
               type="button"
               onClick={() => setViewSelesaiItem(null)}
-              className="mt-4 flex h-11 w-full items-center justify-center rounded-xl bg-[#0F766E] text-sm font-bold text-white"
+              className="mt-4 flex h-[52px] w-full items-center justify-center rounded-xl bg-[#0F766E] text-[16px] font-bold text-white sm:h-11 sm:text-sm"
             >
               Tutup
             </button>

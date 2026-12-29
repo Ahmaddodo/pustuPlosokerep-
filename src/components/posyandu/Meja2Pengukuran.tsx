@@ -164,32 +164,32 @@ export function Meja2Pengukuran({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="box-border w-full max-w-full space-y-3">
+    <form onSubmit={handleSubmit} className="box-border w-full max-w-full space-y-[14px] sm:space-y-3">
       {/* Header sasaran */}
-      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-4">
+      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-[14px] sm:p-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <button
               type="button"
               onClick={onCancel}
-              className="mb-2 inline-flex h-11 items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3 text-xs font-semibold text-[#3D5550] hover:bg-[#F0EAE0]"
+              className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
             >
               <ArrowLeft className="h-4 w-4" />
               <span>Kembali ke Antrian</span>
             </button>
             <div className="flex flex-wrap items-center gap-1.5">
-              <h2 className="text-base font-bold text-[#12332D] sm:text-lg break-words">
+              <h2 className="text-[17px] font-bold leading-snug text-[#12332D] break-words sm:text-lg">
                 {item.nama || item.id_sasaran}
               </h2>
               <JenisBadge jenis={jenisKunjungan} />
               <KelompokBadge kelompok={item.kelompok} />
             </div>
-            <p className="mt-0.5 text-xs text-[#546B66]">
-              Meja 2 · Pengukuran Fisik & Tekanan Darah · Draft tersimpan otomatis
+            <p className="mt-0.5 text-[13px] text-[#546B66] sm:text-xs">
+              Meja 2 · Pengukuran Fisik &amp; Tekanan Darah · Draft tersimpan otomatis
             </p>
           </div>
         </div>
-        <p className="mt-2 rounded-xl border border-[#E6EFEA] bg-[#F5FBF9] px-3 py-2 text-[11px] text-[#3D5550]">
+        <p className="mt-2.5 rounded-xl border border-[#E6EFEA] bg-[#F5FBF9] px-3 py-2 text-[13px] leading-snug text-[#3D5550] sm:mt-2 sm:text-[11px]">
           Meja 2 hanya menandai nilai tinggi dengan warna merah. Keputusan rujuk dilakukan di Meja 4.
           Laboratorium (GDS, Kolesterol, Asam Urat) diisi di Meja 4.
         </p>
@@ -198,7 +198,7 @@ export function Meja2Pengukuran({
       {errorMsg ? (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-xs font-medium text-[#9E1C2B] sm:text-sm"
+          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-[13px] font-medium text-[#9E1C2B] sm:text-sm"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#C62839]" />
           <span className="break-words">{errorMsg}</span>
@@ -206,10 +206,10 @@ export function Meja2Pengukuran({
       ) : null}
 
       {/* Form Pengukuran */}
-      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-4">
-        <div className="grid grid-cols-2 gap-3">
+      <div className="rounded-2xl border border-[#E5DDD0] bg-white p-[14px] sm:p-4">
+        <div className="grid grid-cols-2 gap-[10px] sm:gap-3">
           <div className="min-w-0">
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Berat Badan (kg)
             </label>
             <input
@@ -219,12 +219,12 @@ export function Meja2Pengukuran({
               value={form.bb}
               onChange={(e) => setForm({ ...form, bb: e.target.value })}
               placeholder="Contoh: 58.5"
-              className="box-border h-12 w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3 font-mono text-base font-bold text-[#12332D] focus:border-[#0F766E] focus:bg-white focus:outline-none"
+              className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-[14px] py-[12px] font-mono text-[16px] font-bold text-[#12332D] focus:border-[#0F766E] focus:bg-white focus:outline-none sm:h-12 sm:px-3 sm:py-0 sm:text-base"
             />
           </div>
 
           <div className="min-w-0">
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Tinggi Badan (cm)
             </label>
             <input
@@ -234,10 +234,10 @@ export function Meja2Pengukuran({
               value={form.tb}
               onChange={(e) => setForm({ ...form, tb: e.target.value })}
               placeholder="Contoh: 160"
-              className="box-border h-12 w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3 font-mono text-base font-bold text-[#12332D] focus:border-[#0F766E] focus:bg-white focus:outline-none"
+              className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-[14px] py-[12px] font-mono text-[16px] font-bold text-[#12332D] focus:border-[#0F766E] focus:bg-white focus:outline-none sm:h-12 sm:px-3 sm:py-0 sm:text-base"
             />
             {isLama && item.tb_terakhir ? (
-              <p className="mt-1 text-[10px] text-[#546B66]">
+              <p className="mt-1 text-[13px] leading-snug text-[#546B66] sm:text-[10px]">
                 Terisi dari TB terakhir ({item.tb_terakhir} cm), bisa diubah.
               </p>
             ) : null}
@@ -246,7 +246,7 @@ export function Meja2Pengukuran({
 
         {/* Live IMT Preview */}
         <div
-          className={`mt-3 flex items-center justify-between rounded-xl border px-3.5 py-2.5 ${
+          className={`mt-[14px] flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 sm:mt-3 ${
             imt.isTinggi
               ? "border-[#F5C2C7] bg-[#FFF5F5] text-[#9E1C2B]"
               : imt.isKurus
@@ -254,15 +254,15 @@ export function Meja2Pengukuran({
                 : "border-[#CBE5DF] bg-[#F2FBF8] text-[#0D6B5F]"
           }`}
         >
-          <span className="text-xs font-semibold">IMT (otomatis)</span>
-          <span className="font-mono text-sm font-bold">
+          <span className="text-[14px] font-semibold sm:text-xs">IMT (otomatis)</span>
+          <span className="font-mono text-[15px] font-bold sm:text-sm">
             {imt.value !== null ? `${imt.value} · ${imt.kategori}` : "-"}
           </span>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-3">
+        <div className="mt-[14px] grid grid-cols-2 gap-[10px] sm:mt-3 sm:gap-3">
           <div className="min-w-0">
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               Lingkar Perut (cm)
             </label>
             <input
@@ -274,21 +274,21 @@ export function Meja2Pengukuran({
                 setForm({ ...form, lingkar_perut: e.target.value })
               }
               placeholder="cm"
-              className={`box-border h-12 w-full rounded-xl border px-3 font-mono text-base font-bold focus:outline-none ${
+              className={`box-border h-[52px] w-full max-w-full rounded-xl border px-[14px] py-[12px] font-mono text-[16px] font-bold focus:outline-none sm:h-12 sm:px-3 sm:py-0 sm:text-base ${
                 lpRisk
                   ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B]"
                   : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
               }`}
             />
             {lpRisk ? (
-              <p className="mt-1 text-[10px] font-bold text-[#B4233D]">
+              <p className="mt-1 text-[13px] font-bold text-[#B4233D] sm:text-[10px]">
                 Lingkar perut berisiko
               </p>
             ) : null}
           </div>
 
           <div className="min-w-0">
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               LiLA (cm)
             </label>
             <input
@@ -298,23 +298,23 @@ export function Meja2Pengukuran({
               value={form.lila}
               onChange={(e) => setForm({ ...form, lila: e.target.value })}
               placeholder="cm"
-              className={`box-border h-12 w-full rounded-xl border px-3 font-mono text-base font-bold focus:outline-none ${
+              className={`box-border h-[52px] w-full max-w-full rounded-xl border px-[14px] py-[12px] font-mono text-[16px] font-bold focus:outline-none sm:h-12 sm:px-3 sm:py-0 sm:text-base ${
                 form.lila !== "" && Number(form.lila) > 0 && Number(form.lila) < 21
                   ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B]"
                   : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
               }`}
             />
             {form.lila !== "" && Number(form.lila) > 0 && Number(form.lila) < 21 ? (
-              <p className="mt-1 text-[10px] font-bold text-[#B4233D]">
+              <p className="mt-1 text-[13px] font-bold text-[#B4233D] sm:text-[10px]">
                 LiLA &lt; 21 cm
               </p>
             ) : null}
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-3">
+        <div className="mt-[14px] grid grid-cols-2 gap-[10px] sm:mt-3 sm:gap-3">
           <div className="min-w-0">
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               TD Sistol (mmHg)
             </label>
             <input
@@ -323,7 +323,7 @@ export function Meja2Pengukuran({
               value={form.sistol}
               onChange={(e) => setForm({ ...form, sistol: e.target.value })}
               placeholder="Contoh: 120"
-              className={`box-border h-12 w-full rounded-xl border px-3 font-mono text-base font-bold focus:outline-none ${
+              className={`box-border h-[52px] w-full max-w-full rounded-xl border px-[14px] py-[12px] font-mono text-[16px] font-bold focus:outline-none sm:h-12 sm:px-3 sm:py-0 sm:text-base ${
                 td.isTinggi
                   ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B]"
                   : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
@@ -332,7 +332,7 @@ export function Meja2Pengukuran({
           </div>
 
           <div className="min-w-0">
-            <label className="mb-1 block text-xs font-semibold text-[#1E3B36]">
+            <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               TD Diastol (mmHg)
             </label>
             <input
@@ -341,7 +341,7 @@ export function Meja2Pengukuran({
               value={form.diastol}
               onChange={(e) => setForm({ ...form, diastol: e.target.value })}
               placeholder="Contoh: 80"
-              className={`box-border h-12 w-full rounded-xl border px-3 font-mono text-base font-bold focus:outline-none ${
+              className={`box-border h-[52px] w-full max-w-full rounded-xl border px-[14px] py-[12px] font-mono text-[16px] font-bold focus:outline-none sm:h-12 sm:px-3 sm:py-0 sm:text-base ${
                 td.isTinggi
                   ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B]"
                   : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
@@ -352,14 +352,14 @@ export function Meja2Pengukuran({
 
         {/* Live TD Preview */}
         <div
-          className={`mt-3 flex items-center justify-between rounded-xl border px-3.5 py-2.5 ${
+          className={`mt-[14px] flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 sm:mt-3 ${
             td.isTinggi
               ? "border-[#F5C2C7] bg-[#FFF5F5] text-[#9E1C2B]"
               : "border-[#CBE5DF] bg-[#F2FBF8] text-[#0D6B5F]"
           }`}
         >
-          <span className="text-xs font-semibold">Status Tekanan Darah</span>
-          <span className="text-xs font-bold sm:text-sm">
+          <span className="text-[14px] font-semibold sm:text-xs">Status Tekanan Darah</span>
+          <span className="text-[15px] font-bold sm:text-sm">
             {form.sistol && form.diastol
               ? `${form.sistol}/${form.diastol} · ${td.label}`
               : "-"}
@@ -370,7 +370,7 @@ export function Meja2Pengukuran({
       <button
         type="submit"
         disabled={saving}
-        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60"
+        className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
       >
         {saving ? (
           <>

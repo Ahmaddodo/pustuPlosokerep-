@@ -69,6 +69,8 @@ interface SidebarProps {
   pwa?: PWAState;
   hasStokSession?: boolean;
   hasPosyanduAccess?: boolean;
+  isPetugasObat?: boolean;
+  isKader?: boolean;
 }
 
 export function Sidebar({
@@ -81,26 +83,37 @@ export function Sidebar({
   pwa,
   hasStokSession = true,
   hasPosyanduAccess = false,
+  isPetugasObat = false,
+  isKader = false,
 }: SidebarProps) {
   const access = getAccessFlags(user.modul);
 
-  const visibleItems = access.isLaporanOnly
-    ? NAV_ITEMS.filter(
-        (item) =>
-          item.id === "dashboard" ||
-          (item.requiredModule ? access.set.has(item.requiredModule) : false)
-      )
-    : NAV_ITEMS.filter((item) => {
-        if (item.id === "dashboard" && !hasStokSession) return false;
-        if (
-          (item.id === "posyandu_ilp" || item.id === "laporan_pustu") &&
-          hasPosyanduAccess
-        ) {
-          return true;
-        }
-        if (!item.requiredModule) return true;
-        return access.set.has(item.requiredModule);
-      });
+  const visibleItems = isPetugasObat
+    ? NAV_ITEMS.filter((item) => item.id === "dashboard")
+    : isKader
+      ? NAV_ITEMS.filter(
+          (item) =>
+            item.id === "posyandu_ilp" ||
+            item.id === "laporan_pustu" ||
+            item.id === "panduan"
+        )
+      : access.isLaporanOnly
+        ? NAV_ITEMS.filter(
+            (item) =>
+              item.id === "dashboard" ||
+              (item.requiredModule ? access.set.has(item.requiredModule) : false)
+          )
+        : NAV_ITEMS.filter((item) => {
+            if (item.id === "dashboard" && !hasStokSession) return false;
+            if (
+              (item.id === "posyandu_ilp" || item.id === "laporan_pustu") &&
+              hasPosyanduAccess
+            ) {
+              return true;
+            }
+            if (!item.requiredModule) return true;
+            return access.set.has(item.requiredModule);
+          });
 
   const handleSelect = (page: PageId) => {
     onNavigate(page);

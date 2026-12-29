@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
-import { Menu } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertCircle, LogOut, Menu } from "lucide-react";
 import { DashboardView } from "./components/DashboardView";
-import { BrandMark, LoginView, type CombinedLoginResult } from "./components/LoginView";
+import { BrandMark, LoginView } from "./components/LoginView";
 import { PanduanView } from "./components/PanduanView";
 import { PlaceholderView } from "./components/PlaceholderView";
-import { PosyanduConnectCard } from "./components/posyandu/PosyanduConnectCard";
 import { PosyanduILPView } from "./components/posyandu/PosyanduILPView";
 import { PosyanduLaporanView } from "./components/posyandu/PosyanduLaporanView";
 import { Sidebar } from "./components/Sidebar";
@@ -12,161 +11,77 @@ import { StokObatView } from "./components/StokObatView";
 import { Toast, type ToastMessage } from "./components/Toast";
 import { PWAOverlays } from "./components/PWAInstallUI";
 import { usePWA } from "./hooks/usePWA";
-import type { PageId, StokFilter, UserInfo } from "./types";
-import type { PosyanduAuthSession } from "./posyanduTypes";
+import type { PageId, StokFilter, UnifiedSession } from "./types";
 import { getAccessFlags } from "./utils/format";
+import {
+  buildMergedUser,
+  canAccessPosyandu,
+  clearUnifiedSession,
+  getInitialPage,
+  hasStokSession,
+  isKaderSession,
+  isPetugasObatSession,
+  readStoredSession,
+  saveUnifiedSession,
+  toPosyanduAuthSession,
+} from "./utils/session";
 
-const STORAGE_TOKEN_KEY = "pustu_token";
-const STORAGE_USER_KEY = "pustu_user";
-const STORAGE_POSYANDU_KEY = "pustu_posyandu_session";
-
-interface CombinedAuthSession {
-  stokToken: string | null;
-  stokUser: UserInfo | null;
-  posyandu: PosyanduAuthSession | null;
-  mergedUser: UserInfo;
+interface PosyanduSessionNoticeProps {
+  moduleLabel: string;
+  username: string;
+  errorDetail?: string | null;
+  onLogout: () => void;
 }
 
-function hasPosyanduSessionAccess(
-  session: PosyanduAuthSession | null | undefined
-): session is PosyanduAuthSession {
-  if (!session) return false;
-  const hasRole = String(session.role || "").trim().length > 0;
-  const hasPosyanduValue =
-    session.posyandu !== null &&
-    session.posyandu !== undefined &&
-    !Number.isNaN(Number(session.posyandu));
-  return hasRole || hasPosyanduValue;
-}
-
-function isPetugasObatAccount(stokUser: UserInfo | null): boolean {
-  if (!stokUser) return false;
+function PosyanduSessionNotice({
+  moduleLabel,
+  username,
+  errorDetail,
+  onLogout,
+}: PosyanduSessionNoticeProps) {
   return (
-    stokUser.role === "petugas_obat" ||
-    stokUser.username.toLowerCase() === "petugas.obat"
+    <div className="mx-auto w-full max-w-lg rounded-2xl border border-[#F5C2C7] bg-white p-5 sm:p-6">
+      <div className="flex items-start gap-3">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FFF5F5] text-[#C62839]">
+          <AlertCircle className="h-6 w-6" />
+        </span>
+        <div className="min-w-0">
+          <h1 className="text-lg font-bold text-[#12332D]">
+            Sesi {moduleLabel} Tidak Tersedia
+          </h1>
+          <p className="mt-1 text-sm leading-relaxed text-[#3D5550]">
+            Akun <span className="font-semibold text-[#12332D]">{username}</span>{" "}
+            belum memiliki sesi aktif ke server Posyandu ILP. Modul ini tidak
+            meminta login terpisah — silakan logout lalu masuk kembali melalui
+            halaman login utama.
+          </p>
+          {errorDetail ? (
+            <p className="mt-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3 py-2 text-xs font-medium text-[#9E1C2B]">
+              Detail: {errorDetail}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={onLogout}
+        className="mt-5 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-sm font-bold text-white transition-colors hover:bg-[#0B5D56]"
+      >
+        <LogOut className="h-4 w-4" />
+        <span>Logout &amp; Masuk Ulang</span>
+      </button>
+    </div>
   );
-}
-
-function isAdminOrNakesAccount(
-  stokUser: UserInfo | null,
-  posyandu: PosyanduAuthSession | null
-): boolean {
-  const roles = [stokUser?.role, posyandu?.role].map((r) =>
-    String(r || "").trim().toLowerCase()
-  );
-  return roles.some(
-    (r) =>
-      r === "admin" ||
-      r === "perawat" ||
-      r === "bidan" ||
-      r === "perawat_bidan"
-  );
-}
-
-function formatPosyanduLabelFromNum(val: number | string | null | undefined): string {
-  if (val === null || val === undefined || val === "") return "";
-  const num = Number(val);
-  if (num === 0) return "SEMUA";
-  if (Number.isFinite(num) && num >= 1 && num <= 4) return `POS-${num}`;
-  return "";
-}
-
-function buildMergedUser(
-  stokUser: UserInfo | null,
-  posyandu: PosyanduAuthSession | null
-): UserInfo {
-  const modulSet = new Set<string>();
-  const isPetugasObatOnly = isPetugasObatAccount(stokUser);
-  const posyanduAccess =
-    !isPetugasObatOnly &&
-    (hasPosyanduSessionAccess(posyandu) ||
-      isAdminOrNakesAccount(stokUser, posyandu));
-
-  if (stokUser && Array.isArray(stokUser.modul)) {
-    for (const m of stokUser.modul) {
-      if (isPetugasObatOnly && (m === "posyandu_ilp" || m === "laporan_pustu")) {
-        continue;
-      }
-      modulSet.add(m);
-    }
-  }
-
-  // petugas.obat: hanya Stok Obat / Laporan Resep, menu Posyandu tidak tampil
-  // Nilai posyandu = 0 (admin/perawat/bidan) lolos sebagai akses semua posyandu
-  if (posyanduAccess) {
-    modulSet.add("posyandu_ilp");
-    modulSet.add("laporan_pustu");
-  }
-
-  if (!stokUser && hasPosyanduSessionAccess(posyandu)) {
-    // kader1-4 atau login posyandu saja: hanya Posyandu ILP & Laporan Pustu
-    return {
-      username: posyandu.username,
-      nama: posyandu.nama || posyandu.username,
-      role: posyandu.role || "kader_posyandu",
-      posyandu_id: formatPosyanduLabelFromNum(posyandu.posyandu),
-      modul: ["posyandu_ilp", "laporan_pustu"],
-    };
-  }
-
-  return {
-    username: stokUser?.username || posyandu?.username || "",
-    nama: stokUser?.nama || posyandu?.nama || stokUser?.username || "",
-    role: stokUser?.role || posyandu?.role || "",
-    posyandu_id:
-      stokUser?.posyandu_id ||
-      formatPosyanduLabelFromNum(posyandu?.posyandu),
-    modul: Array.from(modulSet),
-  };
-}
-
-function readStoredAuth(): CombinedAuthSession | null {
-  try {
-    const token = localStorage.getItem(STORAGE_TOKEN_KEY);
-    const userRaw = localStorage.getItem(STORAGE_USER_KEY);
-    const posRaw = localStorage.getItem(STORAGE_POSYANDU_KEY);
-
-    let stokToken: string | null = null;
-    let stokUser: UserInfo | null = null;
-    if (token && userRaw) {
-      const parsedUser = JSON.parse(userRaw) as UserInfo;
-      if (parsedUser && parsedUser.username) {
-        stokToken = token;
-        stokUser = parsedUser;
-      }
-    }
-
-    let posyandu: PosyanduAuthSession | null = null;
-    if (posRaw) {
-      const parsedPos = JSON.parse(posRaw) as PosyanduAuthSession;
-      if (parsedPos && parsedPos.username && parsedPos.password) {
-        posyandu = parsedPos;
-      }
-    }
-
-    if (!stokUser && !posyandu) return null;
-
-    return {
-      stokToken,
-      stokUser,
-      posyandu,
-      mergedUser: buildMergedUser(stokUser, posyandu),
-    };
-  } catch {
-    return null;
-  }
 }
 
 export default function App() {
-  const [auth, setAuth] = useState<CombinedAuthSession | null>(() =>
-    readStoredAuth()
+  const [session, setSession] = useState<UnifiedSession | null>(() =>
+    readStoredSession()
   );
   const [activePage, setActivePage] = useState<PageId>(() => {
-    const initial = readStoredAuth();
-    if (initial && !initial.stokToken && initial.posyandu) {
-      return "posyandu_ilp";
-    }
-    return "dashboard";
+    const initial = readStoredSession();
+    return initial ? getInitialPage(initial) : "dashboard";
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -194,77 +109,53 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  const mergedUser = useMemo(
+    () => (session ? buildMergedUser(session) : null),
+    [session]
+  );
+
+  const posyanduAuth = useMemo(
+    () => toPosyanduAuthSession(session),
+    [session]
+  );
+
   const handleLoginSuccess = useCallback(
-    (data: CombinedLoginResult) => {
-      if (data.stok) {
-        localStorage.setItem(STORAGE_TOKEN_KEY, data.stok.token);
-        localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(data.stok.user));
-      } else {
-        localStorage.removeItem(STORAGE_TOKEN_KEY);
-        localStorage.removeItem(STORAGE_USER_KEY);
-      }
-
-      if (data.posyandu) {
-        localStorage.setItem(
-          STORAGE_POSYANDU_KEY,
-          JSON.stringify(data.posyandu)
-        );
-      } else {
-        localStorage.removeItem(STORAGE_POSYANDU_KEY);
-      }
-
-      const stokToken = data.stok?.token || null;
-      const stokUser = data.stok?.user || null;
-      const posyandu = data.posyandu || null;
-      const mergedUser = buildMergedUser(stokUser, posyandu);
-
-      setAuth({ stokToken, stokUser, posyandu, mergedUser });
-      setActivePage(!stokToken && posyandu ? "posyandu_ilp" : "dashboard");
+    (nextSession: UnifiedSession) => {
+      saveUnifiedSession(nextSession);
+      const user = buildMergedUser(nextSession);
+      setSession(nextSession);
+      setActivePage(getInitialPage(nextSession));
+      setMobileMenuOpen(false);
       showToast(
         "success",
-        `Berhasil masuk sebagai ${mergedUser.nama || mergedUser.username}.`
+        `Berhasil masuk sebagai ${user.nama || user.username}.`
       );
     },
     [showToast]
   );
 
-  const handlePosyanduConnected = useCallback(
-    (session: PosyanduAuthSession) => {
-      localStorage.setItem(STORAGE_POSYANDU_KEY, JSON.stringify(session));
-      setAuth((prev) => {
-        if (!prev) return null;
-        return {
-          ...prev,
-          posyandu: session,
-          mergedUser: buildMergedUser(prev.stokUser, session),
-        };
-      });
-      showToast("success", "Sesi Posyandu ILP berhasil terhubung.");
-    },
-    [showToast]
-  );
-
   const handleLogout = useCallback(() => {
-    localStorage.removeItem(STORAGE_TOKEN_KEY);
-    localStorage.removeItem(STORAGE_USER_KEY);
-    localStorage.removeItem(STORAGE_POSYANDU_KEY);
-    setAuth(null);
+    clearUnifiedSession();
+    setSession(null);
     setActivePage("dashboard");
     setMobileMenuOpen(false);
     setToast(null);
   }, []);
 
-  const handleChangePeriod = useCallback((nextBulan: number, nextTahun: number) => {
-    setBulan(nextBulan);
-    setTahun(nextTahun);
-  }, []);
+  const handleChangePeriod = useCallback(
+    (nextBulan: number, nextTahun: number) => {
+      setBulan(nextBulan);
+      setTahun(nextTahun);
+    },
+    []
+  );
 
   const handleNavigateStok = useCallback((filter: StokFilter) => {
     setStokInitialFilter(filter);
     setActivePage("stok_obat");
   }, []);
 
-  if (!auth) {
+  if (!session || !mergedUser) {
     return (
       <>
         <LoginView onLoginSuccess={handleLoginSuccess} pwa={pwa} />
@@ -274,16 +165,30 @@ export default function App() {
     );
   }
 
-  const access = getAccessFlags(auth.mergedUser.modul);
-  const hasStokSession = Boolean(auth.stokToken && auth.stokUser);
-  const isPetugasObat = isPetugasObatAccount(auth.stokUser);
-  const hasPosyanduSession = hasPosyanduSessionAccess(auth.posyandu);
-  const canUsePosyandu =
-    !isPetugasObat &&
-    (hasPosyanduSession ||
-      isAdminOrNakesAccount(auth.stokUser, auth.posyandu));
+  const access = getAccessFlags(mergedUser.modul);
+  const stokReady = hasStokSession(session);
+  const stokToken = session.stok?.token || null;
+  const isPetugasObat = isPetugasObatSession(session);
+  const isKader = isKaderSession(session);
+  const canUsePosyandu = canAccessPosyandu(session);
 
   const handleNavigate = (page: PageId) => {
+    if (isPetugasObat) {
+      setActivePage("dashboard");
+      return;
+    }
+    if (isKader) {
+      if (
+        page === "posyandu_ilp" ||
+        page === "laporan_pustu" ||
+        page === "panduan"
+      ) {
+        setActivePage(page);
+      } else {
+        setActivePage("posyandu_ilp");
+      }
+      return;
+    }
     if (access.isLaporanOnly && page !== "laporan_resep") {
       setActivePage("dashboard");
       return;
@@ -291,49 +196,111 @@ export default function App() {
     setActivePage(page);
   };
 
+  const resolvedActivePage: PageId = isPetugasObat
+    ? "dashboard"
+    : isKader &&
+        activePage !== "posyandu_ilp" &&
+        activePage !== "laporan_pustu" &&
+        activePage !== "panduan"
+      ? "posyandu_ilp"
+      : access.isLaporanOnly && activePage !== "laporan_resep"
+        ? "dashboard"
+        : activePage;
+
   const renderPage = () => {
-    if (activePage === "posyandu_ilp" && canUsePosyandu) {
-      if (hasPosyanduSession && auth.posyandu) {
-        return <PosyanduILPView auth={auth.posyandu} onToast={showToast} />;
+    if (isPetugasObat) {
+      if (stokToken) {
+        return (
+          <DashboardView
+            token={stokToken}
+            user={mergedUser}
+            bulan={bulan}
+            tahun={tahun}
+            onChangePeriod={handleChangePeriod}
+            onNavigateStok={handleNavigateStok}
+            onNavigate={handleNavigate}
+            onToast={showToast}
+          />
+        );
       }
       return (
-        <PosyanduConnectCard
-          defaultUsername={auth.mergedUser.username}
-          onConnected={handlePosyanduConnected}
+        <PosyanduSessionNotice
+          moduleLabel="Dashboard Stok Obat"
+          username={session.username}
           onLogout={handleLogout}
         />
       );
     }
 
-    if (activePage === "laporan_pustu" && canUsePosyandu) {
-      if (hasPosyanduSession && auth.posyandu) {
-        return <PosyanduLaporanView auth={auth.posyandu} onToast={showToast} />;
+    if (resolvedActivePage === "posyandu_ilp") {
+      if (posyanduAuth) {
+        return (
+          <PosyanduILPView
+            key={`ilp-${posyanduAuth.username}-${posyanduAuth.posyandu}`}
+            auth={posyanduAuth}
+            onToast={showToast}
+          />
+        );
       }
       return (
-        <PosyanduConnectCard
-          defaultUsername={auth.mergedUser.username}
-          onConnected={handlePosyanduConnected}
+        <PosyanduSessionNotice
+          moduleLabel="Posyandu ILP"
+          username={session.username}
+          errorDetail={session.posyanduError}
           onLogout={handleLogout}
         />
       );
     }
 
-    if (!hasStokSession && canUsePosyandu && hasPosyanduSession && auth.posyandu) {
-      if (activePage === "panduan") {
-        return <PanduanView />;
+    if (resolvedActivePage === "laporan_pustu") {
+      if (posyanduAuth) {
+        return (
+          <PosyanduLaporanView
+            key={`lap-${posyanduAuth.username}-${posyanduAuth.posyandu}`}
+            auth={posyanduAuth}
+            onToast={showToast}
+          />
+        );
       }
-      return <PosyanduILPView auth={auth.posyandu} onToast={showToast} />;
+      return (
+        <PosyanduSessionNotice
+          moduleLabel="Laporan Pustu"
+          username={session.username}
+          errorDetail={session.posyanduError}
+          onLogout={handleLogout}
+        />
+      );
     }
 
-    if (
-      (access.isLaporanOnly || activePage === "dashboard") &&
-      auth.stokToken &&
-      auth.stokUser
-    ) {
+    if (resolvedActivePage === "panduan") {
+      return <PanduanView />;
+    }
+
+    if (isKader) {
+      if (posyanduAuth) {
+        return (
+          <PosyanduILPView
+            key={`ilp-${posyanduAuth.username}-${posyanduAuth.posyandu}`}
+            auth={posyanduAuth}
+            onToast={showToast}
+          />
+        );
+      }
+      return (
+        <PosyanduSessionNotice
+          moduleLabel="Posyandu ILP"
+          username={session.username}
+          errorDetail={session.posyanduError}
+          onLogout={handleLogout}
+        />
+      );
+    }
+
+    if ((access.isLaporanOnly || resolvedActivePage === "dashboard") && stokToken) {
       return (
         <DashboardView
-          token={auth.stokToken}
-          user={auth.mergedUser}
+          token={stokToken}
+          user={mergedUser}
           bulan={bulan}
           tahun={tahun}
           onChangePeriod={handleChangePeriod}
@@ -344,11 +311,11 @@ export default function App() {
       );
     }
 
-    if (activePage === "stok_obat" && access.canInputStok && auth.stokToken) {
+    if (resolvedActivePage === "stok_obat" && access.canInputStok && stokToken) {
       return (
         <StokObatView
-          token={auth.stokToken}
-          user={auth.mergedUser}
+          token={stokToken}
+          user={mergedUser}
           bulan={bulan}
           tahun={tahun}
           initialFilter={stokInitialFilter}
@@ -358,27 +325,34 @@ export default function App() {
       );
     }
 
-    if (activePage === "panduan") {
-      return <PanduanView />;
-    }
-
     if (
-      (activePage === "laporan_resep" || activePage === "kelola_user") &&
-      access.set.has(activePage)
+      (resolvedActivePage === "laporan_resep" ||
+        resolvedActivePage === "kelola_user") &&
+      access.set.has(resolvedActivePage)
     ) {
-      return <PlaceholderView page={activePage} user={auth.mergedUser} />;
+      return <PlaceholderView page={resolvedActivePage} user={mergedUser} />;
     }
 
-    if (auth.stokToken) {
+    if (stokToken) {
       return (
         <DashboardView
-          token={auth.stokToken}
-          user={auth.mergedUser}
+          token={stokToken}
+          user={mergedUser}
           bulan={bulan}
           tahun={tahun}
           onChangePeriod={handleChangePeriod}
           onNavigateStok={handleNavigateStok}
           onNavigate={handleNavigate}
+          onToast={showToast}
+        />
+      );
+    }
+
+    if (posyanduAuth) {
+      return (
+        <PosyanduILPView
+          key={`ilp-${posyanduAuth.username}-${posyanduAuth.posyandu}`}
+          auth={posyanduAuth}
           onToast={showToast}
         />
       );
@@ -390,19 +364,17 @@ export default function App() {
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#FAF7F2] text-[#162E2A] lg:overflow-x-visible">
       <Sidebar
-        user={auth.mergedUser}
-        activePage={
-          access.isLaporanOnly && activePage !== "laporan_resep"
-            ? "dashboard"
-            : activePage
-        }
+        user={mergedUser}
+        activePage={resolvedActivePage}
         onNavigate={handleNavigate}
         onLogout={handleLogout}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         pwa={pwa}
-        hasStokSession={hasStokSession}
+        hasStokSession={stokReady}
         hasPosyanduAccess={canUsePosyandu}
+        isPetugasObat={isPetugasObat}
+        isKader={isKader}
       />
 
       {/* Mobile Top Bar */}
