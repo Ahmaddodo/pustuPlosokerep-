@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Loader2,
+  Pencil,
   Plus,
   Search,
   UserPlus,
@@ -26,7 +28,6 @@ import {
   getKelompokUsia,
   hitungUmur,
   loadDraft,
-  PENYAKIT_OPTIONS,
   saveDraft,
   tentukanJenisKunjungan,
 } from "../../utils/posyandu";
@@ -48,6 +49,17 @@ interface Meja1PendaftaranProps {
   onRegisteredToMeja2: (kunjungan: KunjunganPosyandu) => void;
   onToast: (type: "success" | "error", text: string) => void;
 }
+
+export const RIWAYAT_PENYAKIT_OPTIONS = [
+  "Tidak Ada",
+  "Hipertensi",
+  "Diabetes Melitus",
+  "Stroke",
+  "Jantung",
+  "Asma",
+  "Kanker",
+  "Kolesterol Tinggi",
+] as const;
 
 interface SasaranFormState {
   nama: string;
@@ -85,6 +97,139 @@ const EMPTY_SASARAN: SasaranFormState = {
   tinggi_lemak: "",
 };
 
+function normalizeRiwayatToken(raw: string): string | null {
+  const cleaned = raw.trim().replace(/_/g, " ");
+  if (!cleaned) return null;
+  const lower = cleaned.toLowerCase();
+  if (lower === "tidak ada" || lower === "tidak" || lower === "-") {
+    return "Tidak Ada";
+  }
+  if (lower === "dm" || lower === "diabetes" || lower === "diabetes melitus") {
+    return "Diabetes Melitus";
+  }
+  if (lower === "kolesterol" || lower === "kolesterol tinggi") {
+    return "Kolesterol Tinggi";
+  }
+  const exact = RIWAYAT_PENYAKIT_OPTIONS.find(
+    (opt) => opt.toLowerCase() === lower
+  );
+  return exact ?? null;
+}
+
+export function parseRiwayatList(val: unknown): string[] {
+  const rawItems: string[] = [];
+  if (typeof val === "string") {
+    rawItems.push(...val.split(","));
+  } else if (Array.isArray(val)) {
+    for (const item of val) {
+      rawItems.push(...String(item ?? "").split(","));
+    }
+  } else if (val && typeof val === "object") {
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (Boolean(v)) rawItems.push(k);
+    }
+  }
+
+  const normalized = new Set<string>();
+  for (const raw of rawItems) {
+    const mapped = normalizeRiwayatToken(raw);
+    if (mapped) normalized.add(mapped);
+  }
+  if (normalized.has("Tidak Ada")) {
+    return ["Tidak Ada"];
+  }
+  return RIWAYAT_PENYAKIT_OPTIONS.filter(
+    (opt) => opt !== "Tidak Ada" && normalized.has(opt)
+  );
+}
+
+export function toggleRiwayatOption(
+  current: string[],
+  option: string
+): string[] {
+  if (option === "Tidak Ada") {
+    return current.includes("Tidak Ada") ? [] : ["Tidak Ada"];
+  }
+  const withoutNone = current.filter((item) => item !== "Tidak Ada");
+  if (withoutNone.includes(option)) {
+    return withoutNone.filter((item) => item !== option);
+  }
+  return [...withoutNone, option];
+}
+
+export function formatRiwayatText(list: string[]): string {
+  if (list.includes("Tidak Ada")) return "Tidak Ada";
+  return RIWAYAT_PENYAKIT_OPTIONS.filter(
+    (opt) => opt !== "Tidak Ada" && list.includes(opt)
+  ).join(", ");
+}
+
+function toYaTidakOption(val: unknown): YaTidak {
+  if (val === true) return "Ya";
+  if (val === false) return "Tidak";
+  const lower = String(val ?? "").trim().toLowerCase();
+  if (lower === "ya" || lower === "true" || lower === "1") return "Ya";
+  if (lower === "tidak" || lower === "false" || lower === "0") return "Tidak";
+  return "";
+}
+
+function normalizeJenisKelamin(val: unknown): "L" | "P" | "" {
+  const upper = String(val ?? "").trim().toUpperCase();
+  if (upper === "L" || upper === "LAKI-LAKI") return "L";
+  if (upper === "P" || upper === "PEREMPUAN") return "P";
+  return "";
+}
+
+export function sasaranToFormState(s: SasaranPosyandu): SasaranFormState {
+  const rawBirth =
+    s.tanggal_lahir || (typeof s.tgl_lahir === "string" ? s.tgl_lahir : "");
+  return {
+    nama: String(s.nama ?? ""),
+    nik: String(s.nik ?? ""),
+    tanggal_lahir: toISODateOnly(String(rawBirth)),
+    jenis_kelamin: normalizeJenisKelamin(s.jenis_kelamin),
+    alamat: String(s.alamat ?? ""),
+    rt_rw: String(s.rt_rw ?? ""),
+    no_hp: String(s.no_hp ?? ""),
+    status_perkawinan: String(s.status_perkawinan ?? ""),
+    pekerjaan: String(s.pekerjaan ?? ""),
+    riwayat_keluarga: parseRiwayatList(s.riwayat_keluarga),
+    riwayat_diri: parseRiwayatList(s.riwayat_diri),
+    merokok: toYaTidakOption(s.merokok),
+    tinggi_gula: toYaTidakOption(s.tinggi_gula),
+    tinggi_garam: toYaTidakOption(s.tinggi_garam),
+    tinggi_lemak: toYaTidakOption(s.tinggi_lemak),
+  };
+}
+
+export function buildSasaranPayload(
+  form: SasaranFormState,
+  posyandu: number,
+  namaTrimmed: string,
+  tglLahirNormalized: string,
+  idSasaran?: string
+): Record<string, unknown> {
+  return {
+    ...(idSasaran ? { id_sasaran: idSasaran } : {}),
+    posyandu: Number(posyandu),
+    nama: namaTrimmed,
+    nik: form.nik.trim(),
+    tanggal_lahir: tglLahirNormalized,
+    jenis_kelamin: form.jenis_kelamin,
+    alamat: form.alamat.trim(),
+    rt_rw: form.rt_rw.trim(),
+    no_hp: form.no_hp.trim(),
+    status_perkawinan: form.status_perkawinan.trim(),
+    pekerjaan: form.pekerjaan.trim(),
+    riwayat_keluarga: formatRiwayatText(form.riwayat_keluarga),
+    riwayat_diri: formatRiwayatText(form.riwayat_diri),
+    merokok: form.merokok,
+    tinggi_gula: form.tinggi_gula,
+    tinggi_garam: form.tinggi_garam,
+    tinggi_lemak: form.tinggi_lemak,
+  };
+}
+
 export function toISODateOnly(raw: string | null | undefined): string {
   if (!raw) return "";
   const trimmed = String(raw).trim();
@@ -111,41 +256,37 @@ export function hydrateSasaranDraft(draftKey: string): SasaranFormState {
   const rawTgl = raw.tanggal_lahir ?? raw.tgl_lahir ?? "";
   return {
     ...EMPTY_SASARAN,
-    ...raw,
     nama: String(rawNama),
     nik: String(raw.nik ?? ""),
     tanggal_lahir: toISODateOnly(String(rawTgl)),
-    jenis_kelamin:
-      raw.jenis_kelamin === "L" || raw.jenis_kelamin === "P"
-        ? raw.jenis_kelamin
-        : "",
+    jenis_kelamin: normalizeJenisKelamin(raw.jenis_kelamin),
     alamat: String(raw.alamat ?? ""),
     rt_rw: String(raw.rt_rw ?? ""),
     no_hp: String(raw.no_hp ?? ""),
     status_perkawinan: String(raw.status_perkawinan ?? ""),
     pekerjaan: String(raw.pekerjaan ?? ""),
-    riwayat_keluarga: Array.isArray(raw.riwayat_keluarga)
-      ? raw.riwayat_keluarga
-      : [],
-    riwayat_diri: Array.isArray(raw.riwayat_diri) ? raw.riwayat_diri : [],
-    merokok: raw.merokok === "Ya" || raw.merokok === "Tidak" ? raw.merokok : "",
-    tinggi_gula:
-      raw.tinggi_gula === "Ya" || raw.tinggi_gula === "Tidak"
-        ? raw.tinggi_gula
-        : "",
-    tinggi_garam:
-      raw.tinggi_garam === "Ya" || raw.tinggi_garam === "Tidak"
-        ? raw.tinggi_garam
-        : "",
-    tinggi_lemak:
-      raw.tinggi_lemak === "Ya" || raw.tinggi_lemak === "Tidak"
-        ? raw.tinggi_lemak
-        : "",
+    riwayat_keluarga: parseRiwayatList(raw.riwayat_keluarga),
+    riwayat_diri: parseRiwayatList(raw.riwayat_diri),
+    merokok: toYaTidakOption(raw.merokok),
+    tinggi_gula: toYaTidakOption(raw.tinggi_gula),
+    tinggi_garam: toYaTidakOption(raw.tinggi_garam),
+    tinggi_lemak: toYaTidakOption(raw.tinggi_lemak),
   };
 }
 
 export function validateSasaranForm(
-  form: Pick<SasaranFormState, "nama" | "tanggal_lahir" | "jenis_kelamin">,
+  form: Pick<
+    SasaranFormState,
+    | "nama"
+    | "tanggal_lahir"
+    | "jenis_kelamin"
+    | "riwayat_keluarga"
+    | "riwayat_diri"
+    | "merokok"
+    | "tinggi_gula"
+    | "tinggi_garam"
+    | "tinggi_lemak"
+  >,
   refTanggal: string
 ): { error: string | null; nama: string; tanggal_lahir: string; umur: number | null } {
   const namaTrimmed = String(form.nama ?? "").trim();
@@ -192,6 +333,55 @@ export function validateSasaranForm(
       umur: umurValid,
     };
   }
+  if (!form.riwayat_keluarga || form.riwayat_keluarga.length === 0) {
+    return {
+      error: "Riwayat penyakit keluarga belum dipilih.",
+      nama: namaTrimmed,
+      tanggal_lahir: tglLahirNormalized,
+      umur: umurValid,
+    };
+  }
+  if (!form.riwayat_diri || form.riwayat_diri.length === 0) {
+    return {
+      error: "Riwayat penyakit diri sendiri belum dipilih.",
+      nama: namaTrimmed,
+      tanggal_lahir: tglLahirNormalized,
+      umur: umurValid,
+    };
+  }
+  if (form.merokok !== "Ya" && form.merokok !== "Tidak") {
+    return {
+      error: "Pilihan Merokok belum dipilih (Ya atau Tidak).",
+      nama: namaTrimmed,
+      tanggal_lahir: tglLahirNormalized,
+      umur: umurValid,
+    };
+  }
+  if (form.tinggi_gula !== "Ya" && form.tinggi_gula !== "Tidak") {
+    return {
+      error: "Pilihan Sering makan/minum manis belum dipilih (Ya atau Tidak).",
+      nama: namaTrimmed,
+      tanggal_lahir: tglLahirNormalized,
+      umur: umurValid,
+    };
+  }
+  if (form.tinggi_garam !== "Ya" && form.tinggi_garam !== "Tidak") {
+    return {
+      error: "Pilihan Sering makan asin belum dipilih (Ya atau Tidak).",
+      nama: namaTrimmed,
+      tanggal_lahir: tglLahirNormalized,
+      umur: umurValid,
+    };
+  }
+  if (form.tinggi_lemak !== "Ya" && form.tinggi_lemak !== "Tidak") {
+    return {
+      error:
+        "Pilihan Sering makan berlemak/gorengan belum dipilih (Ya atau Tidak).",
+      nama: namaTrimmed,
+      tanggal_lahir: tglLahirNormalized,
+      umur: umurValid,
+    };
+  }
   return {
     error: null,
     nama: namaTrimmed,
@@ -219,9 +409,13 @@ export function Meja1Pendaftaran({
 }: Meja1PendaftaranProps) {
   const [search, setSearch] = useState("");
   const [showNewForm, setShowNewForm] = useState(false);
+  const [editingSasaran, setEditingSasaran] = useState<SasaranPosyandu | null>(
+    null
+  );
   const [savingNew, setSavingNew] = useState(false);
   const [registeringId, setRegisteringId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const draftKey = `pustu_pos_draft_${posyandu}_sasaran_baru`;
   const [form, setForm] = useState<SasaranFormState>(() =>
@@ -233,14 +427,15 @@ export function Meja1Pendaftaran({
   useEffect(() => {
     const nextDraft = hydrateSasaranDraft(draftKey);
     hydratedKeyRef.current = draftKey;
+    setEditingSasaran(null);
     setForm(nextDraft);
   }, [draftKey]);
 
   useEffect(() => {
-    if (showNewForm && hydratedKeyRef.current === draftKey) {
+    if (showNewForm && !editingSasaran && hydratedKeyRef.current === draftKey) {
       saveDraft(draftKey, form);
     }
-  }, [draftKey, form, showNewForm]);
+  }, [draftKey, editingSasaran, form, showNewForm]);
 
   const normalizedBirthDate = useMemo(
     () => toISODateOnly(form.tanggal_lahir),
@@ -273,19 +468,14 @@ export function Meja1Pendaftaran({
     });
   }, [sasaranList, search, filterKelompok, tanggal]);
 
-  const togglePenyakit = (
-    field: "riwayat_keluarga" | "riwayat_diri",
-    val: string
-  ) => {
-    setForm((prev) => {
-      const exists = prev[field].includes(val);
-      return {
-        ...prev,
-        [field]: exists
-          ? prev[field].filter((x) => x !== val)
-          : [...prev[field], val],
-      };
-    });
+  const openEditSasaran = (s: SasaranPosyandu) => {
+    setErrorMsg(null);
+    setEditingSasaran(s);
+    setForm(sasaranToFormState(s));
+    setShowNewForm(true);
+    window.setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
   };
 
   async function handleRegister(sasaran: SasaranPosyandu) {
@@ -380,35 +570,14 @@ export function Meja1Pendaftaran({
 
     const { nama: namaTrimmed, tanggal_lahir: tglLahirNormalized, umur: umurValid } =
       validation;
-    const posyanduNumber = Number(posyandu);
-
-    const riwayatKeluargaStr = form.riwayat_keluarga.join(", ");
-    const riwayatDiriStr = form.riwayat_diri.join(", ");
-    const riwayatPenyakitParts: string[] = [];
-    if (riwayatKeluargaStr) riwayatPenyakitParts.push(`Keluarga: ${riwayatKeluargaStr}`);
-    if (riwayatDiriStr) riwayatPenyakitParts.push(`Diri: ${riwayatDiriStr}`);
-    const riwayatPenyakit = riwayatPenyakitParts.join("; ");
-
-    const perilakuParts: string[] = [];
-    if (form.merokok === "Ya") perilakuParts.push("Merokok / paparan asap");
-    if (form.tinggi_gula === "Ya") perilakuParts.push("Tinggi gula");
-    if (form.tinggi_garam === "Ya") perilakuParts.push("Tinggi garam");
-    if (form.tinggi_lemak === "Ya") perilakuParts.push("Tinggi lemak");
-    const perilakuBerisiko = perilakuParts.join(", ");
-
-    const sasaranPayload: Record<string, unknown> = {
-      posyandu: posyanduNumber,
-      nama: namaTrimmed,
-      nik: form.nik.trim(),
-      tanggal_lahir: tglLahirNormalized,
-      jenis_kelamin: form.jenis_kelamin,
-      no_hp: form.no_hp.trim(),
-      alamat: form.alamat.trim(),
-      rt_rw: form.rt_rw.trim(),
-      pekerjaan: form.pekerjaan.trim(),
-      riwayat_penyakit: riwayatPenyakit,
-      perilaku_berisiko: perilakuBerisiko,
-    };
+    const isEditing = Boolean(editingSasaran);
+    const sasaranPayload = buildSasaranPayload(
+      form,
+      posyandu,
+      namaTrimmed,
+      tglLahirNormalized,
+      editingSasaran?.id_sasaran
+    );
 
     setSavingNew(true);
     try {
@@ -421,28 +590,61 @@ export function Meja1Pendaftaran({
       const savedBirthNormalized =
         toISODateOnly(savedBirthRaw) || tglLahirNormalized;
 
-      const created: SasaranPosyandu = {
+      const result: SasaranPosyandu = {
+        ...editingSasaran,
         ...saved,
-        id_sasaran: String(saved?.id_sasaran || `tmp-${Date.now()}`),
+        id_sasaran: String(
+          saved?.id_sasaran || editingSasaran?.id_sasaran || `tmp-${Date.now()}`
+        ),
         posyandu: saved?.posyandu ?? posyandu,
         nama: String(saved?.nama || namaTrimmed),
-        nik: String(saved?.nik || form.nik.trim()),
+        nik: String(saved?.nik ?? form.nik.trim()),
         tanggal_lahir: savedBirthNormalized,
         jenis_kelamin: saved?.jenis_kelamin || form.jenis_kelamin,
+        alamat: String(saved?.alamat ?? form.alamat.trim()),
+        rt_rw: String(saved?.rt_rw ?? form.rt_rw.trim()),
+        no_hp: String(saved?.no_hp ?? form.no_hp.trim()),
+        status_perkawinan: String(
+          saved?.status_perkawinan ?? form.status_perkawinan.trim()
+        ),
+        pekerjaan: String(saved?.pekerjaan ?? form.pekerjaan.trim()),
+        riwayat_keluarga: String(
+          saved?.riwayat_keluarga ?? formatRiwayatText(form.riwayat_keluarga)
+        ),
+        riwayat_diri: String(
+          saved?.riwayat_diri ?? formatRiwayatText(form.riwayat_diri)
+        ),
+        merokok: toYaTidakOption(saved?.merokok ?? form.merokok) || form.merokok,
+        tinggi_gula:
+          toYaTidakOption(saved?.tinggi_gula ?? form.tinggi_gula) ||
+          form.tinggi_gula,
+        tinggi_garam:
+          toYaTidakOption(saved?.tinggi_garam ?? form.tinggi_garam) ||
+          form.tinggi_garam,
+        tinggi_lemak:
+          toYaTidakOption(saved?.tinggi_lemak ?? form.tinggi_lemak) ||
+          form.tinggi_lemak,
         umur: saved?.umur ?? umurValid ?? "",
         kelompok: saved?.kelompok || getKelompokUsia(umurValid) || "Dewasa",
-        merokok: saved?.merokok ?? form.merokok,
       };
 
-      onSasaranCreated(created);
-      setSearch("");
-      clearDraft(draftKey);
+      onSasaranCreated(result);
+      if (!isEditing) {
+        setSearch("");
+        clearDraft(draftKey);
+      }
+      setEditingSasaran(null);
       setForm(EMPTY_SASARAN);
       setShowNewForm(false);
-      onToast("success", `Sasaran baru "${created.nama}" berhasil disimpan.`);
+      onToast(
+        "success",
+        isEditing
+          ? `Perubahan sasaran "${result.nama}" berhasil disimpan.`
+          : `Sasaran baru "${result.nama}" berhasil disimpan.`
+      );
     } catch (err) {
       const rawMsg =
-        err instanceof Error ? err.message : "Gagal menyimpan sasaran baru.";
+        err instanceof Error ? err.message : "Gagal menyimpan sasaran.";
       const msg = rawMsg.toLowerCase().includes("server")
         ? rawMsg
         : `Server Posyandu menolak simpan sasaran: ${rawMsg}`;
@@ -484,9 +686,11 @@ export function Meja1Pendaftaran({
             if (!showNewForm) {
               const draft = hydrateSasaranDraft(draftKey);
               hydratedKeyRef.current = draftKey;
+              setEditingSasaran(null);
               setForm(draft);
               setShowNewForm(true);
             } else {
+              setEditingSasaran(null);
               setShowNewForm(false);
             }
           }}
@@ -507,9 +711,11 @@ export function Meja1Pendaftaran({
         </div>
       ) : null}
 
-      {/* Form Sasaran Baru */}
+      {/* Form Sasaran Baru / Edit Sasaran */}
       {showNewForm ? (
         <form
+          key={editingSasaran ? `edit-${editingSasaran.id_sasaran}` : "new-sasaran"}
+          ref={formRef}
           onSubmit={handleSaveNewSasaran}
           noValidate
           className="space-y-[14px] rounded-2xl border border-[#CBE5DF] bg-[#F5FBF9] p-[14px] sm:space-y-3 sm:p-4"
@@ -517,10 +723,14 @@ export function Meja1Pendaftaran({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <h3 className="text-[17px] font-bold leading-snug text-[#12332D] sm:text-base">
-                Tambah Sasaran Baru (Posyandu {posyandu})
+                {editingSasaran
+                  ? `Edit Sasaran (Posyandu ${posyandu})`
+                  : `Tambah Sasaran Baru (Posyandu ${posyandu})`}
               </h3>
               <p className="mt-0.5 text-[13px] text-[#546B66] sm:mt-0 sm:text-[11px]">
-                Draft tersimpan otomatis di HP
+                {editingSasaran
+                  ? `Mengubah data ${editingSasaran.nama}`
+                  : "Draft tersimpan otomatis di HP"}
               </p>
             </div>
             {umurAuto !== null ? (
@@ -714,32 +924,47 @@ export function Meja1Pendaftaran({
             </div>
           </AccordionSection>
 
-          <AccordionSection title="Riwayat Penyakit Keluarga & Diri">
+          <AccordionSection title="Riwayat Penyakit Keluarga & Diri" defaultOpen>
             <div className="space-y-[14px] sm:space-y-4">
               <div>
                 <p className="mb-[6px] text-[15px] font-medium text-[#1E3B36] sm:mb-2 sm:text-xs sm:font-bold">
-                  Riwayat Penyakit Keluarga
+                  Riwayat Penyakit Keluarga *
                 </p>
                 <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-3 sm:gap-2">
-                  {PENYAKIT_OPTIONS.map((p) => {
-                    const checked = form.riwayat_keluarga.includes(p);
+                  {RIWAYAT_PENYAKIT_OPTIONS.map((opt) => {
+                    const selected = form.riwayat_keluarga.includes(opt);
                     return (
-                      <label
-                        key={`kel-${p}`}
-                        className={`flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-[15px] font-medium transition-colors sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
-                          checked
-                            ? "border-[#0F766E] bg-[#E6F5F1] text-[#0A6258]"
-                            : "border-[#D8D0C2] bg-white text-[#3D5550]"
+                      <button
+                        key={`kel-${opt}`}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            riwayat_keluarga: toggleRiwayatOption(
+                              prev.riwayat_keluarga,
+                              opt
+                            ),
+                          }))
+                        }
+                        className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-[15px] font-medium transition-colors sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
+                          selected
+                            ? "border-[#0F766E] bg-[#0F766E] font-semibold text-white"
+                            : "border-[#D8D0C2] bg-white text-[#3D5550] hover:bg-[#F5FBF9]"
                         }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => togglePenyakit("riwayat_keluarga", p)}
-                          className="h-5 w-5 shrink-0 accent-[#0F766E] sm:h-4 sm:w-4"
-                        />
-                        <span>{p}</span>
-                      </label>
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border sm:h-4 sm:w-4 ${
+                            selected
+                              ? "border-white bg-white text-[#0F766E]"
+                              : "border-[#B8C4C0] bg-white text-transparent"
+                          }`}
+                          aria-hidden="true"
+                        >
+                          <Check className="h-3.5 w-3.5 stroke-[3] sm:h-3 sm:w-3" />
+                        </span>
+                        <span className="leading-snug">{opt}</span>
+                      </button>
                     );
                   })}
                 </div>
@@ -747,28 +972,43 @@ export function Meja1Pendaftaran({
 
               <div>
                 <p className="mb-[6px] text-[15px] font-medium text-[#1E3B36] sm:mb-2 sm:text-xs sm:font-bold">
-                  Riwayat Penyakit Diri Sendiri
+                  Riwayat Penyakit Diri Sendiri *
                 </p>
                 <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-3 sm:gap-2">
-                  {PENYAKIT_OPTIONS.map((p) => {
-                    const checked = form.riwayat_diri.includes(p);
+                  {RIWAYAT_PENYAKIT_OPTIONS.map((opt) => {
+                    const selected = form.riwayat_diri.includes(opt);
                     return (
-                      <label
-                        key={`diri-${p}`}
-                        className={`flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-[15px] font-medium transition-colors sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
-                          checked
-                            ? "border-[#A83B64] bg-[#FCE8EF] text-[#9A2F58]"
-                            : "border-[#D8D0C2] bg-white text-[#3D5550]"
+                      <button
+                        key={`diri-${opt}`}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            riwayat_diri: toggleRiwayatOption(
+                              prev.riwayat_diri,
+                              opt
+                            ),
+                          }))
+                        }
+                        className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-[15px] font-medium transition-colors sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
+                          selected
+                            ? "border-[#0F766E] bg-[#0F766E] font-semibold text-white"
+                            : "border-[#D8D0C2] bg-white text-[#3D5550] hover:bg-[#F5FBF9]"
                         }`}
                       >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => togglePenyakit("riwayat_diri", p)}
-                          className="h-5 w-5 shrink-0 accent-[#A83B64] sm:h-4 sm:w-4"
-                        />
-                        <span>{p}</span>
-                      </label>
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border sm:h-4 sm:w-4 ${
+                            selected
+                              ? "border-white bg-white text-[#0F766E]"
+                              : "border-[#B8C4C0] bg-white text-transparent"
+                          }`}
+                          aria-hidden="true"
+                        >
+                          <Check className="h-3.5 w-3.5 stroke-[3] sm:h-3 sm:w-3" />
+                        </span>
+                        <span className="leading-snug">{opt}</span>
+                      </button>
                     );
                   })}
                 </div>
@@ -776,28 +1016,28 @@ export function Meja1Pendaftaran({
             </div>
           </AccordionSection>
 
-          <AccordionSection title="Perilaku Berisiko">
+          <AccordionSection title="Perilaku Berisiko" defaultOpen>
             <div className="space-y-[10px] sm:space-y-2">
               <YaTidakToggle
-                label="Merokok / terpapar asap rokok"
+                label="Merokok *"
                 value={form.merokok}
                 onChange={(v) => setForm((prev) => ({ ...prev, merokok: v }))}
                 warnWhenYa
               />
               <YaTidakToggle
-                label="Konsumsi tinggi gula"
+                label="Sering makan/minum manis *"
                 value={form.tinggi_gula}
                 onChange={(v) => setForm((prev) => ({ ...prev, tinggi_gula: v }))}
                 warnWhenYa
               />
               <YaTidakToggle
-                label="Konsumsi tinggi garam"
+                label="Sering makan asin *"
                 value={form.tinggi_garam}
                 onChange={(v) => setForm((prev) => ({ ...prev, tinggi_garam: v }))}
                 warnWhenYa
               />
               <YaTidakToggle
-                label="Konsumsi tinggi lemak"
+                label="Sering makan berlemak/gorengan *"
                 value={form.tinggi_lemak}
                 onChange={(v) => setForm((prev) => ({ ...prev, tinggi_lemak: v }))}
                 warnWhenYa
@@ -818,7 +1058,9 @@ export function Meja1Pendaftaran({
             ) : (
               <>
                 <Plus className="h-4 w-4" />
-                <span>Simpan Sasaran Baru</span>
+                <span>
+                  {editingSasaran ? "Simpan Perubahan Sasaran" : "Simpan Sasaran Baru"}
+                </span>
               </>
             )}
           </button>
@@ -879,14 +1121,23 @@ export function Meja1Pendaftaran({
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center">
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openEditSasaran(s)}
+                      aria-label={`Edit ${s.nama}`}
+                      title="Edit Sasaran"
+                      className="inline-flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] text-[#3D5550] transition-colors hover:bg-[#EFEAE0] sm:h-11 sm:w-11"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
                     {busy ? (
-                      <span className="inline-flex h-[52px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0F766E] sm:h-11 sm:w-auto sm:text-xs">
+                      <span className="inline-flex h-[52px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0F766E] sm:h-11 sm:flex-none sm:text-xs">
                         <Loader2 className="h-4 w-4 animate-spin" />
                         <span>Mendaftarkan...</span>
                       </span>
                     ) : sudahHariIni ? (
-                      <span className="inline-flex h-[52px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0D6B5F] sm:h-11 sm:w-auto sm:text-xs">
+                      <span className="inline-flex h-[52px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0D6B5F] sm:h-11 sm:flex-none sm:text-xs">
                         <CheckCircle2 className="h-4 w-4" />
                         <span>Terdaftar Hari Ini</span>
                       </span>
@@ -894,7 +1145,7 @@ export function Meja1Pendaftaran({
                       <button
                         type="button"
                         onClick={() => handleRegister(s)}
-                        className="inline-flex h-[52px] w-full items-center justify-center rounded-xl bg-[#0F766E] px-3.5 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] sm:h-11 sm:w-auto sm:text-xs"
+                        className="inline-flex h-[52px] flex-1 items-center justify-center rounded-xl bg-[#0F766E] px-3.5 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] sm:h-11 sm:flex-none sm:text-xs"
                       >
                         Daftarkan Hari Ini
                       </button>
