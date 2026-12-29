@@ -30,12 +30,14 @@ export interface LoginData {
 }
 
 export interface UnifiedSessionStok {
+  username: string;
   role: string;
   token: string;
   user: UserInfo;
 }
 
 export interface UnifiedSessionPosyandu {
+  username: string;
   role: string;
   posyandu: number; // 0 = semua posyandu (admin/perawat/bidan), 1-4 = kader
   nama: string;

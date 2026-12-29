@@ -19,7 +19,10 @@ import type { UnifiedSession } from "../types";
 import bannerIlp from "../assets/banner-ilp.webp";
 import type { PWAState } from "../hooks/usePWA";
 import { PWAInstallCard } from "./PWAInstallUI";
-import { resolveLoginErrorMessage } from "../utils/session";
+import {
+  resolveLoginErrorMessage,
+  resolveLoginUsernames,
+} from "../utils/session";
 
 interface LoginViewProps {
   onLoginSuccess: (session: UnifiedSession) => void;
@@ -75,9 +78,11 @@ export function LoginView({ onLoginSuccess, pwa }: LoginViewProps) {
     setLoading(true);
     setError(null);
     try {
+      const { stokUsername, posyanduUsername } = resolveLoginUsernames(u);
+
       const [stokResult, posyanduResult] = await Promise.allSettled([
-        loginApi(u, password),
-        posyanduLoginApi(u, password),
+        loginApi(stokUsername, password),
+        posyanduLoginApi(posyanduUsername, password),
       ]);
 
       const stokData =
@@ -104,6 +109,7 @@ export function LoginView({ onLoginSuccess, pwa }: LoginViewProps) {
         password,
         stok: stokData
           ? {
+              username: stokData.user.username || stokUsername,
               role: stokData.user.role,
               token: stokData.token,
               user: stokData.user,
@@ -111,6 +117,7 @@ export function LoginView({ onLoginSuccess, pwa }: LoginViewProps) {
           : null,
         posyandu: posyanduData
           ? {
+              username: posyanduData.username || posyanduUsername,
               role: posyanduData.role,
               posyandu: posyanduData.posyandu,
               nama: posyanduData.nama,

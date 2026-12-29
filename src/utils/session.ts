@@ -10,6 +10,53 @@ export const LEGACY_STORAGE_TOKEN_KEY = "pustu_token";
 export const LEGACY_STORAGE_USER_KEY = "pustu_user";
 export const LEGACY_STORAGE_POSYANDU_KEY = "pustu_posyandu_session";
 
+export const KADER_STOK_TO_POSYANDU: Record<string, string> = {
+  "posyandu1.plosokerep": "kader1",
+  "posyandu2.plosokerep": "kader2",
+  "posyandu3.plosokerep": "kader3",
+  "posyandu4.plosokerep": "kader4",
+};
+
+export const KADER_POSYANDU_TO_STOK: Record<string, string> = {
+  kader1: "posyandu1.plosokerep",
+  kader2: "posyandu2.plosokerep",
+  kader3: "posyandu3.plosokerep",
+  kader4: "posyandu4.plosokerep",
+};
+
+export function resolveLoginUsernames(inputUsername: string): {
+  stokUsername: string;
+  posyanduUsername: string;
+} {
+  const trimmed = inputUsername.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower in KADER_STOK_TO_POSYANDU) {
+    return {
+      stokUsername: lower,
+      posyanduUsername: KADER_STOK_TO_POSYANDU[lower],
+    };
+  }
+  if (lower in KADER_POSYANDU_TO_STOK) {
+    return {
+      stokUsername: KADER_POSYANDU_TO_STOK[lower],
+      posyanduUsername: lower,
+    };
+  }
+  return {
+    stokUsername: trimmed,
+    posyanduUsername: trimmed,
+  };
+}
+
+function getKaderPosyanduNumberFromUsername(username: string): number | null {
+  const lower = username.trim().toLowerCase();
+  const kaderMatch = /^kader([1-4])$/.exec(lower);
+  if (kaderMatch) return Number(kaderMatch[1]);
+  const stokMatch = /^posyandu([1-4])\.plosokerep$/.exec(lower);
+  if (stokMatch) return Number(stokMatch[1]);
+  return null;
+}
+
 function safeStorage(): Storage | null {
   try {
     if (typeof localStorage !== "undefined") return localStorage;
@@ -87,6 +134,8 @@ export function readStoredSession(): UnifiedSession | null {
       return null;
     }
 
+    const mappedDefaults = resolveLoginUsernames(parsed.username);
+
     const normalized: UnifiedSession = {
       username: parsed.username,
       password: parsed.password,
@@ -95,7 +144,16 @@ export function readStoredSession(): UnifiedSession | null {
         parsed.stok.token &&
         parsed.stok.user &&
         parsed.stok.user.username
-          ? parsed.stok
+          ? {
+              username: String(
+                parsed.stok.username ||
+                  parsed.stok.user.username ||
+                  mappedDefaults.stokUsername
+              ),
+              role: String(parsed.stok.role || parsed.stok.user.role || ""),
+              token: parsed.stok.token,
+              user: parsed.stok.user,
+            }
           : null,
       posyandu:
         parsed.posyandu &&
@@ -104,6 +162,9 @@ export function readStoredSession(): UnifiedSession | null {
             parsed.posyandu.posyandu !== undefined &&
             !Number.isNaN(Number(parsed.posyandu.posyandu))))
           ? {
+              username: String(
+                parsed.posyandu.username || mappedDefaults.posyanduUsername
+              ),
               role: String(parsed.posyandu.role || "kader"),
               posyandu: Number(parsed.posyandu.posyandu ?? 0),
               nama: String(parsed.posyandu.nama || parsed.username),
@@ -131,15 +192,24 @@ export function toPosyanduAuthSession(
   if (!session || !hasPosyanduSession(session) || !session.posyandu) {
     return null;
   }
+  const posUsername =
+    session.posyandu.username ||
+    resolveLoginUsernames(session.username).posyanduUsername;
+  const rawNum = Number(session.posyandu.posyandu ?? 0);
+  const posNum =
+    rawNum >= 1 && rawNum <= 4
+      ? rawNum
+      : getKaderPosyanduNumberFromUsername(posUsername) ?? rawNum;
+
   return {
-    username: session.username,
+    username: posUsername,
     password: session.password,
     nama:
       session.posyandu.nama ||
       session.stok?.user.nama ||
-      session.username,
+      posUsername,
     role: session.posyandu.role,
-    posyandu: Number(session.posyandu.posyandu ?? 0),
+    posyandu: Number.isFinite(posNum) ? posNum : 0,
   };
 }
 
@@ -150,7 +220,9 @@ export function isPetugasObatSession(
   const stokRole = String(session.stok?.role || session.stok?.user.role || "")
     .trim()
     .toLowerCase();
-  const uname = session.username.trim().toLowerCase();
+  const uname = (session.stok?.username || session.username)
+    .trim()
+    .toLowerCase();
   if (stokRole === "petugas_obat" || uname === "petugas.obat") {
     return true;
   }
@@ -186,9 +258,15 @@ export function isKaderSession(
     session.stok?.user.role,
     session.posyandu?.role,
   ].map((r) => String(r || "").trim().toLowerCase());
-  const uname = session.username.trim().toLowerCase();
+  const candidates = [
+    session.username,
+    session.stok?.username || "",
+    session.posyandu?.username || "",
+  ];
   if (roles.some((r) => r.includes("kader"))) return true;
-  if (/^kader[1-4]$/.test(uname)) return true;
+  if (candidates.some((u) => getKaderPosyanduNumberFromUsername(u) !== null)) {
+    return true;
+  }
   return !hasStokSession(session) && hasPosyanduSession(session);
 }
 
@@ -222,11 +300,17 @@ export function buildMergedUser(session: UnifiedSession): UserInfo {
   const posyanduAccess = canAccessPosyandu(session);
 
   if (isKader && !hasStokSession(session)) {
+    const inferredNum =
+      pos && pos.posyandu >= 1 && pos.posyandu <= 4
+        ? pos.posyandu
+        : getKaderPosyanduNumberFromUsername(
+            pos?.username || session.username
+          ) ?? pos?.posyandu;
     return {
-      username: session.username,
+      username: pos?.username || session.username,
       nama: pos?.nama || session.username,
       role: pos?.role || "kader_posyandu",
-      posyandu_id: formatPosyanduLabelFromNum(pos?.posyandu),
+      posyandu_id: formatPosyanduLabelFromNum(inferredNum),
       modul: ["posyandu_ilp", "laporan_pustu"],
     };
   }
@@ -256,12 +340,19 @@ export function buildMergedUser(session: UnifiedSession): UserInfo {
     modulSet.add("laporan_pustu");
   }
 
+  const inferredPosLabel = formatPosyanduLabelFromNum(
+    pos?.posyandu && pos.posyandu >= 1 && pos.posyandu <= 4
+      ? pos.posyandu
+      : isKader
+        ? getKaderPosyanduNumberFromUsername(pos?.username || session.username)
+        : pos?.posyandu
+  );
+
   return {
     username: stokUser?.username || session.username,
     nama: stokUser?.nama || pos?.nama || session.username,
     role: stokUser?.role || pos?.role || "",
-    posyandu_id:
-      stokUser?.posyandu_id || formatPosyanduLabelFromNum(pos?.posyandu),
+    posyandu_id: stokUser?.posyandu_id || inferredPosLabel,
     modul: Array.from(modulSet),
   };
 }

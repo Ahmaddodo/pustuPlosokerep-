@@ -67,9 +67,12 @@ function parsePosyanduNumber(
     if (match) return Number(match[1]);
   }
   const roleLower = role.toLowerCase();
+  const uLower = username.trim().toLowerCase();
   if (roleLower.includes("kader")) {
-    const uMatch = username.trim().match(/^kader([1-4])$/i);
+    const uMatch = uLower.match(/^kader([1-4])$/);
     if (uMatch) return Number(uMatch[1]);
+    const pMatch = uLower.match(/^posyandu([1-4])\.plosokerep$/);
+    if (pMatch) return Number(pMatch[1]);
   }
   return 0;
 }
