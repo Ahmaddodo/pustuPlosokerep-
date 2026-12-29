@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
+  Clock,
   HeartHandshake,
   Loader2,
   Lock,
@@ -25,11 +26,22 @@ import type {
 } from "../../posyanduTypes";
 import { formatTanggalID } from "../../utils/format";
 import {
+  ANTRIAN_POLL_INTERVAL_MS,
+  buildActiveLockKey,
+  clearLocalActivePatientLock,
+  formatStatusConflictMessage,
+  getActiveLocksStorageKey,
   getAlasanRujuk,
+  getOrCreateTabSessionId,
   getPosyanduRoleLabel,
+  getQueueItemProcessingInfo,
   getTodayISO,
   isItemRujuk,
+  isStatusConflictError,
   POSYANDU_LIST,
+  readLocalActivePatientLocks,
+  setLocalActivePatientLock,
+  type ActivePatientLock,
 } from "../../utils/posyandu";
 import { Meja1Pendaftaran } from "./Meja1Pendaftaran";
 import { Meja2Pengukuran } from "./Meja2Pengukuran";
@@ -90,13 +102,35 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
 
   const [antrian, setAntrian] = useState<AntrianHariIniData>(EMPTY_ANTRIAN);
   const [loadingAntrian, setLoadingAntrian] = useState(false);
+  const [refreshingAntrian, setRefreshingAntrian] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [selectedItem, setSelectedItem] = useState<KunjunganPosyandu | null>(null);
+  const [isMeja1FormOpen, setIsMeja1FormOpen] = useState(false);
   const [viewSelesaiItem, setViewSelesaiItem] =
     useState<KunjunganPosyandu | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showSelesaiList, setShowSelesaiList] = useState(true);
+  const [localLocks, setLocalLocks] = useState<Record<string, ActivePatientLock>>(
+    () => readLocalActivePatientLocks()
+  );
+
+  const tabIdRef = useRef<string>(getOrCreateTabSessionId());
+  const antrianReqIdRef = useRef(0);
+  const antrianInFlightRef = useRef(false);
+  const deletingRef = useRef<Set<string>>(new Set());
+
+  const currentUserIdentifiers = useMemo(
+    () =>
+      [auth.username, auth.nama]
+        .map((v) => String(v || "").trim())
+        .filter(Boolean),
+    [auth.username, auth.nama]
+  );
+
+  const isAnyFormOpen =
+    (activeTab === 1 && isMeja1FormOpen) ||
+    (activeTab !== 1 && selectedItem !== null);
 
   const loadSasaran = useCallback(async () => {
     setLoadingSasaran(true);
@@ -113,25 +147,51 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     }
   }, [auth, posyandu, onToast]);
 
-  const loadAntrian = useCallback(async () => {
-    if (tanggal > todayISO) {
-      setErrorMsg("Tanggal pelayanan tidak boleh melebihi hari ini.");
-      return;
-    }
-    setLoadingAntrian(true);
-    setErrorMsg(null);
-    try {
-      const data = await antrianHariIniApi(auth, tanggal, posyandu);
-      setAntrian(data);
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Gagal memuat antrian hari ini.";
-      setErrorMsg(msg);
-      onToast("error", msg);
-    } finally {
-      setLoadingAntrian(false);
-    }
-  }, [auth, tanggal, posyandu, todayISO, onToast]);
+  const loadAntrian = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = Boolean(options?.silent);
+      if (tanggal > todayISO) {
+        if (!silent) {
+          setErrorMsg("Tanggal pelayanan tidak boleh melebihi hari ini.");
+        }
+        return;
+      }
+      const reqId = ++antrianReqIdRef.current;
+      antrianInFlightRef.current = true;
+      if (silent) {
+        setRefreshingAntrian(true);
+      } else {
+        setLoadingAntrian(true);
+        setErrorMsg(null);
+      }
+      try {
+        const data = await antrianHariIniApi(auth, tanggal, posyandu);
+        if (reqId === antrianReqIdRef.current) {
+          setAntrian(data);
+        }
+      } catch (err) {
+        if (!silent && reqId === antrianReqIdRef.current) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : "Gagal memuat antrian hari ini.";
+          setErrorMsg(msg);
+          onToast("error", msg);
+        }
+      } finally {
+        if (reqId === antrianReqIdRef.current) {
+          antrianInFlightRef.current = false;
+          setLoadingAntrian(false);
+          setRefreshingAntrian(false);
+        }
+      }
+    },
+    [auth, tanggal, posyandu, todayISO, onToast]
+  );
+
+  const reloadAntrianSilent = useCallback(() => {
+    void loadAntrian({ silent: true });
+  }, [loadAntrian]);
 
   // Daftar sasaran diambil sekali per posyandu
   useEffect(() => {
@@ -139,11 +199,84 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     loadSasaran();
   }, [loadSasaran]);
 
-  // Antrian diambil SATU panggilan antrian_hari_ini per posyandu & tanggal
+  // Antrian diambil saat posyandu & tanggal berubah
   useEffect(() => {
     setSelectedItem(null);
-    loadAntrian();
+    void loadAntrian({ silent: false });
   }, [loadAntrian]);
+
+  // Muat ulang otomatis antrian tiap 20 detik, berhenti saat form pasien sedang dibuka/diisi
+  useEffect(() => {
+    if (isAnyFormOpen) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      if (antrianInFlightRef.current) return;
+      if (deletingRef.current.size > 0) return;
+      void loadAntrian({ silent: true });
+    }, ANTRIAN_POLL_INTERVAL_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isAnyFormOpen, loadAntrian]);
+
+  // Sinkronisasi tanda pasien sedang dibuka antar-tab pada browser yang sama
+  useEffect(() => {
+    const syncLocks = () => {
+      setLocalLocks(readLocalActivePatientLocks());
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === getActiveLocksStorageKey()) {
+        syncLocks();
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    const pruneTimer = window.setInterval(syncLocks, 30_000);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      window.clearInterval(pruneTimer);
+    };
+  }, []);
+
+  // Tandai pasien yang sedang dibuka form-nya oleh user ini (heartbeat lokal antar-tab)
+  useEffect(() => {
+    if (!selectedItem || activeTab === 1) return;
+    const lockKey = buildActiveLockKey(
+      posyandu,
+      tanggal,
+      activeTab,
+      String(selectedItem.id_sasaran)
+    );
+    const tabId = tabIdRef.current;
+    const publish = () => {
+      setLocalActivePatientLock({
+        key: lockKey,
+        posyandu,
+        tanggal,
+        meja: activeTab,
+        id_sasaran: String(selectedItem.id_sasaran),
+        id_kunjungan: selectedItem.id_kunjungan
+          ? String(selectedItem.id_kunjungan)
+          : undefined,
+        tabId,
+        petugas: auth.nama || auth.username,
+        updatedAt: Date.now(),
+      });
+      setLocalLocks(readLocalActivePatientLocks());
+    };
+    const release = () => {
+      clearLocalActivePatientLock(lockKey, tabId);
+      setLocalLocks(readLocalActivePatientLocks());
+    };
+
+    publish();
+    const heartbeat = window.setInterval(publish, 30_000);
+    window.addEventListener("beforeunload", release);
+    return () => {
+      window.clearInterval(heartbeat);
+      window.removeEventListener("beforeunload", release);
+      release();
+    };
+  }, [selectedItem, activeTab, posyandu, tanggal, auth.nama, auth.username]);
 
   const registeredIdsToday = useMemo(() => {
     const ids = new Set<string>();
@@ -169,7 +302,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     setTanggal(nextDate);
   };
 
-  // Pembaruan in-memory setelah simpan (tanpa muat ulang seluruh antrian)
+  // Setelah simpan meja berhasil, perbarui state & langsung muat ulang antrian dari server
   const handleRegisteredToMeja2 = (kunjungan: KunjunganPosyandu) => {
     setAntrian((prev) => {
       const id = String(kunjungan.id_sasaran);
@@ -184,6 +317,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
         meja2: upsertBySasaran(prev.meja2, kunjungan),
       };
     });
+    void loadAntrian({ silent: true });
   };
 
   const handleMeja2Saved = (updated: KunjunganPosyandu) => {
@@ -194,6 +328,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
       meja4: upsertBySasaran(prev.meja4, updated),
     }));
     setSelectedItem(null);
+    void loadAntrian({ silent: true });
   };
 
   const handleMeja4Saved = (updated: KunjunganPosyandu) => {
@@ -204,6 +339,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
       meja5: upsertBySasaran(prev.meja5, updated),
     }));
     setSelectedItem(null);
+    void loadAntrian({ silent: true });
   };
 
   const handleMeja5Saved = (updated: KunjunganPosyandu) => {
@@ -214,6 +350,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
       selesai: upsertBySasaran(prev.selesai, updated),
     }));
     setSelectedItem(null);
+    void loadAntrian({ silent: true });
   };
 
   async function handleDeleteKunjungan(item: KunjunganPosyandu) {
@@ -222,6 +359,8 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
       onToast("error", "ID kunjungan tidak ditemukan.");
       return;
     }
+    if (deletingRef.current.has(idKunjungan)) return;
+    deletingRef.current.add(idKunjungan);
     setDeletingId(idKunjungan);
     try {
       await hapusKunjunganApi(auth, idKunjungan, {
@@ -240,11 +379,20 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
         setViewSelesaiItem(null);
       }
       onToast("success", `Kunjungan ${item.nama || "sasaran"} dihapus.`);
+      void loadAntrian({ silent: true });
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Gagal menghapus kunjungan.";
-      onToast("error", msg);
+      if (isStatusConflictError(err)) {
+        const conflictMsg = formatStatusConflictMessage(err);
+        setErrorMsg(conflictMsg);
+        onToast("error", conflictMsg);
+        void loadAntrian({ silent: true });
+      } else {
+        const msg =
+          err instanceof Error ? err.message : "Gagal menghapus kunjungan.";
+        onToast("error", msg);
+      }
     } finally {
+      deletingRef.current.delete(idKunjungan);
       setDeletingId(null);
     }
   }
@@ -278,6 +426,30 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
         filterKelompok.toLowerCase()
     );
   }, [baseQueueList, filterKelompok]);
+
+  const selectedProcessingInfo = useMemo(() => {
+    if (!selectedItem || activeTab === 1) return null;
+    const lockKey = buildActiveLockKey(
+      posyandu,
+      tanggal,
+      activeTab,
+      String(selectedItem.id_sasaran)
+    );
+    return getQueueItemProcessingInfo(
+      selectedItem,
+      activeTab,
+      currentUserIdentifiers,
+      localLocks[lockKey],
+      tabIdRef.current
+    );
+  }, [
+    selectedItem,
+    activeTab,
+    posyandu,
+    tanggal,
+    currentUserIdentifiers,
+    localLocks,
+  ]);
 
   return (
     <div className="box-border w-full max-w-full min-w-0 space-y-3 overflow-x-clip lg:overflow-x-visible">
@@ -340,15 +512,17 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
             <button
               type="button"
               onClick={() => {
-                loadSasaran();
-                loadAntrian();
+                void loadSasaran();
+                void loadAntrian({ silent: false });
               }}
-              disabled={loadingAntrian || loadingSasaran}
+              disabled={loadingAntrian || loadingSasaran || refreshingAntrian}
               className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl border border-[#CBE5DF] bg-[#F2FBF8] px-3 text-[16px] font-bold text-[#0D6B5F] transition-colors hover:bg-[#E6F5F1] disabled:opacity-60 sm:h-11 sm:text-sm"
             >
               <RefreshCw
                 className={`h-4 w-4 shrink-0 ${
-                  loadingAntrian || loadingSasaran ? "animate-spin" : ""
+                  loadingAntrian || loadingSasaran || refreshingAntrian
+                    ? "animate-spin"
+                    : ""
                 }`}
               />
               <span>Muat Ulang</span>
@@ -500,37 +674,63 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
             })
           }
           onRegisteredToMeja2={handleRegisteredToMeja2}
+          onReloadAntrian={reloadAntrianSilent}
+          onFormOpenChange={setIsMeja1FormOpen}
           onToast={onToast}
         />
       ) : selectedItem ? (
         activeTab === 2 ? (
           <Meja2Pengukuran
+            key={`m2-${selectedItem.id_kunjungan || selectedItem.id_sasaran}`}
             auth={auth}
             posyandu={posyandu}
             tanggal={tanggal}
             item={selectedItem}
+            otherUserProcessingLabel={
+              selectedProcessingInfo?.isProcessingByOther ||
+              selectedProcessingInfo?.isMovedOrDone
+                ? selectedProcessingInfo.label
+                : null
+            }
             onCancel={() => setSelectedItem(null)}
             onSaved={handleMeja2Saved}
+            onConflict={reloadAntrianSilent}
             onToast={onToast}
           />
         ) : activeTab === 4 ? (
           <Meja4Pelayanan
+            key={`m4-${selectedItem.id_kunjungan || selectedItem.id_sasaran}`}
             auth={auth}
             posyandu={posyandu}
             tanggal={tanggal}
             item={selectedItem}
+            otherUserProcessingLabel={
+              selectedProcessingInfo?.isProcessingByOther ||
+              selectedProcessingInfo?.isMovedOrDone
+                ? selectedProcessingInfo.label
+                : null
+            }
             onCancel={() => setSelectedItem(null)}
             onSaved={handleMeja4Saved}
+            onConflict={reloadAntrianSilent}
             onToast={onToast}
           />
         ) : (
           <Meja5Penyuluhan
+            key={`m5-${selectedItem.id_kunjungan || selectedItem.id_sasaran}`}
             auth={auth}
             posyandu={posyandu}
             tanggal={tanggal}
             item={selectedItem}
+            otherUserProcessingLabel={
+              selectedProcessingInfo?.isProcessingByOther ||
+              selectedProcessingInfo?.isMovedOrDone
+                ? selectedProcessingInfo.label
+                : null
+            }
             onCancel={() => setSelectedItem(null)}
             onSaved={handleMeja5Saved}
+            onConflict={reloadAntrianSilent}
             onToast={onToast}
           />
         )
@@ -560,6 +760,19 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
               {currentQueueList.map((item) => {
                 const rujuk = isItemRujuk(item);
                 const alasanRujuk = getAlasanRujuk(item);
+                const lockKey = buildActiveLockKey(
+                  posyandu,
+                  tanggal,
+                  activeTab,
+                  String(item.id_sasaran)
+                );
+                const processingInfo = getQueueItemProcessingInfo(
+                  item,
+                  activeTab,
+                  currentUserIdentifiers,
+                  localLocks[lockKey],
+                  tabIdRef.current
+                );
                 return (
                   <button
                     key={item.id_kunjungan || `${item.id_sasaran}-${activeTab}`}
@@ -568,7 +781,10 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                     className={`flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl border p-[14px] text-left transition-colors sm:min-h-[72px] sm:p-3.5 ${
                       rujuk
                         ? "border-l-4 border-[#F5C2C7] border-l-[#C62839] bg-[#FFF9F9] hover:border-[#C62839]"
-                        : "border-[#E5DDD0] bg-white hover:border-[#0F766E]"
+                        : processingInfo.isProcessingByOther ||
+                            processingInfo.isMovedOrDone
+                          ? "border-l-4 border-[#F3D892] border-l-[#B7791F] bg-[#FFFDF7] hover:border-[#B7791F]"
+                          : "border-[#E5DDD0] bg-white hover:border-[#0F766E]"
                     }`}
                   >
                     <div className="min-w-0 flex-1">
@@ -586,6 +802,12 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                           ? ` · TD ${item.sistol}/${item.diastol}`
                           : ""}
                       </p>
+                      {processingInfo.label ? (
+                        <p className="mt-1 inline-flex items-center gap-1 text-[13px] font-bold text-[#9A6200] sm:text-[11px]">
+                          <Clock className="h-3.5 w-3.5 shrink-0 sm:h-3 sm:w-3" />
+                          <span className="truncate">{processingInfo.label}</span>
+                        </p>
+                      ) : null}
                       {rujuk ? (
                         <p className="mt-1 inline-flex items-center gap-1 text-[13px] font-bold text-[#B4233D] sm:text-[11px]">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0 sm:h-3 sm:w-3" />

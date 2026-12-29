@@ -25,8 +25,10 @@ import { normalizeDateInput } from "../../utils/format";
 import {
   clearDraft,
   extractRiwayatList,
+  formatStatusConflictMessage,
   getKelompokUsia,
   hitungUmur,
+  isStatusConflictError,
   loadDraft,
   saveDraft,
   tentukanJenisKunjungan,
@@ -47,6 +49,8 @@ interface Meja1PendaftaranProps {
   filterKelompok?: "semua" | "Dewasa" | "Lansia";
   onSasaranCreated: (newSasaran: SasaranPosyandu) => void;
   onRegisteredToMeja2: (kunjungan: KunjunganPosyandu) => void;
+  onReloadAntrian?: () => void;
+  onFormOpenChange?: (open: boolean) => void;
   onToast: (type: "success" | "error", text: string) => void;
 }
 
@@ -405,6 +409,8 @@ export function Meja1Pendaftaran({
   filterKelompok = "semua",
   onSasaranCreated,
   onRegisteredToMeja2,
+  onReloadAntrian,
+  onFormOpenChange,
   onToast,
 }: Meja1PendaftaranProps) {
   const [search, setSearch] = useState("");
@@ -416,12 +422,21 @@ export function Meja1Pendaftaran({
   const [registeringId, setRegisteringId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
+  const savingNewRef = useRef(false);
+  const registeringRef = useRef<Set<string>>(new Set());
 
   const draftKey = `pustu_pos_draft_${posyandu}_sasaran_baru`;
   const [form, setForm] = useState<SasaranFormState>(() =>
     hydrateSasaranDraft(draftKey)
   );
   const hydratedKeyRef = useRef<string>(draftKey);
+
+  useEffect(() => {
+    onFormOpenChange?.(showNewForm);
+    return () => {
+      onFormOpenChange?.(false);
+    };
+  }, [showNewForm, onFormOpenChange]);
 
   // Sinkronkan draft saat pindah posyandu tanpa menimpa draft posyandu tujuan
   useEffect(() => {
@@ -479,7 +494,10 @@ export function Meja1Pendaftaran({
   };
 
   async function handleRegister(sasaran: SasaranPosyandu) {
-    setRegisteringId(sasaran.id_sasaran);
+    const sid = String(sasaran.id_sasaran);
+    if (registeringRef.current.has(sid)) return;
+    registeringRef.current.add(sid);
+    setRegisteringId(sid);
     setErrorMsg(null);
     try {
       const riwayatList = await listKunjunganApi(auth, {
@@ -549,17 +567,26 @@ export function Meja1Pendaftaran({
         `${sasaran.nama} (${jenisKunjunganFinal}) masuk antrian Meja 2.`
       );
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Gagal mendaftarkan sasaran.";
-      setErrorMsg(msg);
-      onToast("error", msg);
+      if (isStatusConflictError(err)) {
+        const conflictMsg = formatStatusConflictMessage(err);
+        setErrorMsg(conflictMsg);
+        onToast("error", conflictMsg);
+        onReloadAntrian?.();
+      } else {
+        const msg =
+          err instanceof Error ? err.message : "Gagal mendaftarkan sasaran.";
+        setErrorMsg(msg);
+        onToast("error", msg);
+      }
     } finally {
+      registeringRef.current.delete(String(sasaran.id_sasaran));
       setRegisteringId(null);
     }
   }
 
   async function handleSaveNewSasaran(e: FormEvent) {
     e.preventDefault();
+    if (savingNewRef.current) return;
     setErrorMsg(null);
 
     const validation = validateSasaranForm(form, tanggal);
@@ -579,6 +606,7 @@ export function Meja1Pendaftaran({
       editingSasaran?.id_sasaran
     );
 
+    savingNewRef.current = true;
     setSavingNew(true);
     try {
       const saved = await simpanSasaranApi(auth, sasaranPayload);
@@ -643,14 +671,22 @@ export function Meja1Pendaftaran({
           : `Sasaran baru "${result.nama}" berhasil disimpan.`
       );
     } catch (err) {
-      const rawMsg =
-        err instanceof Error ? err.message : "Gagal menyimpan sasaran.";
-      const msg = rawMsg.toLowerCase().includes("server")
-        ? rawMsg
-        : `Server Posyandu menolak simpan sasaran: ${rawMsg}`;
-      setErrorMsg(msg);
-      onToast("error", msg);
+      if (isStatusConflictError(err)) {
+        const conflictMsg = formatStatusConflictMessage(err);
+        setErrorMsg(conflictMsg);
+        onToast("error", conflictMsg);
+        onReloadAntrian?.();
+      } else {
+        const rawMsg =
+          err instanceof Error ? err.message : "Gagal menyimpan sasaran.";
+        const msg = rawMsg.toLowerCase().includes("server")
+          ? rawMsg
+          : `Server Posyandu menolak simpan sasaran: ${rawMsg}`;
+        setErrorMsg(msg);
+        onToast("error", msg);
+      }
     } finally {
+      savingNewRef.current = false;
       setSavingNew(false);
     }
   }
@@ -1132,10 +1168,14 @@ export function Meja1Pendaftaran({
                       <Pencil className="h-4 w-4" />
                     </button>
                     {busy ? (
-                      <span className="inline-flex h-[52px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0F766E] sm:h-11 sm:flex-none sm:text-xs">
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex h-[52px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0F766E] disabled:opacity-80 sm:h-11 sm:flex-none sm:text-xs"
+                      >
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Mendaftarkan...</span>
-                      </span>
+                        <span>Menyimpan...</span>
+                      </button>
                     ) : sudahHariIni ? (
                       <span className="inline-flex h-[52px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0D6B5F] sm:h-11 sm:flex-none sm:text-xs">
                         <CheckCircle2 className="h-4 w-4" />

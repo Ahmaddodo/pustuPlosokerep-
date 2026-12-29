@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { AlertCircle, ArrowLeft, Loader2, Save } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { AlertCircle, AlertTriangle, ArrowLeft, Loader2, Save } from "lucide-react";
 import { listKunjunganApi, simpanKunjunganApi } from "../../posyanduApi";
 import type { KunjunganPosyandu, PosyanduAuthSession } from "../../posyanduTypes";
 import {
   clearDraft,
   extractRiwayatList,
+  formatStatusConflictMessage,
   getDraftKey,
   isLingkarPerutBerisiko,
+  isStatusConflictError,
   loadDraft,
   previewIMT,
   previewTD,
@@ -20,8 +22,10 @@ interface Meja2PengukuranProps {
   posyandu: number;
   tanggal: string;
   item: KunjunganPosyandu;
+  otherUserProcessingLabel?: string | null;
   onCancel: () => void;
   onSaved: (updated: KunjunganPosyandu) => void;
+  onConflict?: () => void;
   onToast: (type: "success" | "error", text: string) => void;
 }
 
@@ -39,8 +43,10 @@ export function Meja2Pengukuran({
   posyandu,
   tanggal,
   item,
+  otherUserProcessingLabel,
   onCancel,
   onSaved,
+  onConflict,
   onToast,
 }: Meja2PengukuranProps) {
   const draftKey = getDraftKey(posyandu, tanggal, 2, String(item.id_sasaran));
@@ -60,7 +66,9 @@ export function Meja2Pengukuran({
   });
 
   const [saving, setSaving] = useState(false);
+  const [hasConflict, setHasConflict] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     saveDraft(draftKey, form);
@@ -114,6 +122,8 @@ export function Meja2Pengukuran({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (savingRef.current || hasConflict) return;
+    savingRef.current = true;
     setErrorMsg(null);
     setSaving(true);
 
@@ -154,11 +164,20 @@ export function Meja2Pengukuran({
       onSaved(updated);
       onToast("success", `Pengukuran ${item.nama || "sasaran"} tersimpan. Lanjut ke Meja 4.`);
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Gagal menyimpan pengukuran Meja 2.";
-      setErrorMsg(msg);
-      onToast("error", msg);
+      if (isStatusConflictError(err)) {
+        const conflictMsg = formatStatusConflictMessage(err);
+        setHasConflict(true);
+        setErrorMsg(conflictMsg);
+        onToast("error", conflictMsg);
+        onConflict?.();
+      } else {
+        const msg =
+          err instanceof Error ? err.message : "Gagal menyimpan pengukuran Meja 2.";
+        setErrorMsg(msg);
+        onToast("error", msg);
+      }
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -171,8 +190,9 @@ export function Meja2Pengukuran({
           <div className="min-w-0">
             <button
               type="button"
+              disabled={saving}
               onClick={onCancel}
-              className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
+              className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] disabled:opacity-60 sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
             >
               <ArrowLeft className="h-4 w-4" />
               <span>Kembali ke Antrian</span>
@@ -194,6 +214,18 @@ export function Meja2Pengukuran({
           Laboratorium (GDS, Kolesterol, Asam Urat) diisi di Meja 4.
         </p>
       </div>
+
+      {otherUserProcessingLabel ? (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-xl border border-[#F3D892] bg-[#FEF9EC] px-3.5 py-2.5 text-[13px] font-medium text-[#9A6200] sm:text-sm"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#B7791F]" />
+          <span className="break-words">
+            Perhatian: {otherUserProcessingLabel}. Pastikan tidak mengisi pasien yang sama secara bersamaan.
+          </span>
+        </div>
+      ) : null}
 
       {errorMsg ? (
         <div
@@ -369,7 +401,7 @@ export function Meja2Pengukuran({
 
       <button
         type="submit"
-        disabled={saving}
+        disabled={saving || hasConflict}
         className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
       >
         {saving ? (

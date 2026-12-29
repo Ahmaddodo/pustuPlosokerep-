@@ -650,3 +650,323 @@ export function getPosyanduRoleLabel(role: string | undefined): string {
   if (r.includes("kader")) return "Kader Posyandu";
   return role || "Petugas";
 }
+
+// =========================================================================
+// Pengamanan Multi-User Antrian Posyandu ILP (tanpa mengubah payload/login)
+// =========================================================================
+
+export const ANTRIAN_POLL_INTERVAL_MS = 20_000;
+export const ACTIVE_PATIENT_LOCK_TTL_MS = 5 * 60 * 1000;
+const ACTIVE_LOCKS_STORAGE_KEY = "pustu_pos_active_locks_v1";
+
+export interface ActivePatientLock {
+  key: string;
+  posyandu: number;
+  tanggal: string;
+  meja: number;
+  id_sasaran: string;
+  id_kunjungan?: string;
+  tabId: string;
+  petugas: string;
+  updatedAt: number;
+}
+
+export function buildActiveLockKey(
+  posyandu: number,
+  tanggal: string,
+  meja: number,
+  idSasaran: string
+): string {
+  return `${posyandu}|${tanggal}|m${meja}|${idSasaran}`;
+}
+
+export function getOrCreateTabSessionId(): string {
+  try {
+    const key = "pustu_pos_tab_id";
+    let id = sessionStorage.getItem(key);
+    if (!id) {
+      id = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      sessionStorage.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+}
+
+export function readLocalActivePatientLocks(
+  now: number = Date.now()
+): Record<string, ActivePatientLock> {
+  try {
+    const raw = localStorage.getItem(ACTIVE_LOCKS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, ActivePatientLock>;
+    if (!parsed || typeof parsed !== "object") return {};
+    const valid: Record<string, ActivePatientLock> = {};
+    for (const [k, entry] of Object.entries(parsed)) {
+      if (
+        entry &&
+        typeof entry === "object" &&
+        typeof entry.updatedAt === "number" &&
+        now - entry.updatedAt < ACTIVE_PATIENT_LOCK_TTL_MS
+      ) {
+        valid[k] = entry;
+      }
+    }
+    return valid;
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalActivePatientLocks(
+  locks: Record<string, ActivePatientLock>
+): void {
+  try {
+    localStorage.setItem(ACTIVE_LOCKS_STORAGE_KEY, JSON.stringify(locks));
+  } catch {
+    // Abaikan jika localStorage tidak tersedia
+  }
+}
+
+export function setLocalActivePatientLock(entry: ActivePatientLock): void {
+  const locks = readLocalActivePatientLocks();
+  locks[entry.key] = { ...entry, updatedAt: Date.now() };
+  writeLocalActivePatientLocks(locks);
+}
+
+export function clearLocalActivePatientLock(
+  lockKey: string,
+  tabId: string
+): void {
+  const locks = readLocalActivePatientLocks();
+  const existing = locks[lockKey];
+  if (existing && existing.tabId === tabId) {
+    delete locks[lockKey];
+    writeLocalActivePatientLocks(locks);
+  }
+}
+
+export function getActiveLocksStorageKey(): string {
+  return ACTIVE_LOCKS_STORAGE_KEY;
+}
+
+export interface QueueProcessingInfo {
+  isProcessingByOther: boolean;
+  isMovedOrDone: boolean;
+  label: string | null;
+  petugas: string | null;
+}
+
+function readNonEmptyString(val: unknown): string {
+  if (val === null || val === undefined) return "";
+  const s = String(val).trim();
+  if (!s || s === "-" || s.toLowerCase() === "null" || s.toLowerCase() === "undefined") {
+    return "";
+  }
+  return s;
+}
+
+function isSameUserIdentifier(a: string, b: string): boolean {
+  const na = a.trim().toLowerCase();
+  const nb = b.trim().toLowerCase();
+  if (!na || !nb) return false;
+  return na === nb;
+}
+
+export function getQueueItemProcessingInfo(
+  item: KunjunganPosyandu,
+  activeMeja: number,
+  currentUserIdentifiers: string[],
+  localLock?: ActivePatientLock | null,
+  currentTabId?: string
+): QueueProcessingInfo {
+  const rawStatus = readNonEmptyString(item.status);
+  const statusLower = rawStatus.toLowerCase();
+
+  // 1. Cek apakah status/meja dari server menandakan pasien sudah selesai atau pindah ke meja lain
+  if (statusLower === "selesai" || statusLower.includes("selesai")) {
+    return {
+      isProcessingByOther: false,
+      isMovedOrDone: true,
+      label: "Sudah selesai",
+      petugas: null,
+    };
+  }
+  const serverMeja = Number(item.meja);
+  if (
+    Number.isFinite(serverMeja) &&
+    serverMeja > 0 &&
+    serverMeja > activeMeja
+  ) {
+    return {
+      isProcessingByOther: false,
+      isMovedOrDone: true,
+      label: `Sudah di Meja ${serverMeja}`,
+      petugas: null,
+    };
+  }
+  if (
+    (activeMeja === 2 && (statusLower.includes("meja 4") || statusLower.includes("meja4") || statusLower.includes("menunggu meja 4"))) ||
+    (activeMeja <= 4 && (statusLower.includes("meja 5") || statusLower.includes("meja5") || statusLower.includes("menunggu meja 5")))
+  ) {
+    const targetMeja =
+      statusLower.includes("5") ? "Meja 5" : "Meja 4";
+    return {
+      isProcessingByOther: false,
+      isMovedOrDone: true,
+      label: `Sudah di ${targetMeja}`,
+      petugas: null,
+    };
+  }
+
+  // 2. Cek tanda sedang dibuka/diproses dari field data status server (jika tersedia)
+  const serverLockFlag =
+    isYaValue(item.sedang_diproses) ||
+    isYaValue(item.sedang_diperiksa) ||
+    isYaValue(item.sedang_dilayani) ||
+    isYaValue(item.sedang_dibuka) ||
+    isYaValue(item.is_locked) ||
+    isYaValue(item.locked);
+
+  const serverPetugas =
+    readNonEmptyString(item.diproses_oleh) ||
+    readNonEmptyString(item.dibuka_oleh) ||
+    readNonEmptyString(item.locked_by) ||
+    readNonEmptyString(item.petugas_aktif) ||
+    readNonEmptyString(item.user_aktif) ||
+    readNonEmptyString(item.diperiksa_oleh);
+
+  const statusSaysProcessing =
+    statusLower.includes("sedang") ||
+    statusLower.includes("diproses") ||
+    statusLower.includes("diperiksa") ||
+    statusLower.includes("dilayani") ||
+    statusLower.includes("dibuka") ||
+    statusLower.includes("dikerjakan") ||
+    statusLower.includes("proses meja") ||
+    statusLower.includes("lock");
+
+  if (serverPetugas) {
+    const isMe = currentUserIdentifiers.some((id) =>
+      isSameUserIdentifier(id, serverPetugas)
+    );
+    if (!isMe) {
+      return {
+        isProcessingByOther: true,
+        isMovedOrDone: false,
+        label: `Sedang diproses (${serverPetugas})`,
+        petugas: serverPetugas,
+      };
+    }
+  } else if (serverLockFlag || statusSaysProcessing) {
+    return {
+      isProcessingByOther: true,
+      isMovedOrDone: false,
+      label: "Sedang diproses petugas lain",
+      petugas: null,
+    };
+  }
+
+  // 3. Cek tanda lokal antar-tab pada browser/perangkat yang sama
+  if (
+    localLock &&
+    (!currentTabId || localLock.tabId !== currentTabId) &&
+    Date.now() - localLock.updatedAt < ACTIVE_PATIENT_LOCK_TTL_MS
+  ) {
+    return {
+      isProcessingByOther: true,
+      isMovedOrDone: false,
+      label: localLock.petugas
+        ? `Sedang dibuka (${localLock.petugas})`
+        : "Sedang dibuka tab lain",
+      petugas: localLock.petugas || null,
+    };
+  }
+
+  return {
+    isProcessingByOther: false,
+    isMovedOrDone: false,
+    label: null,
+    petugas: null,
+  };
+}
+
+export function isStatusConflictError(errOrMessage: unknown): boolean {
+  const raw =
+    errOrMessage instanceof Error
+      ? errOrMessage.message
+      : typeof errOrMessage === "string"
+        ? errOrMessage
+        : "";
+  const msg = raw.trim().toLowerCase();
+  if (!msg) return false;
+
+  const directPhrases = [
+    "status berubah",
+    "status pasien berubah",
+    "status pasien sudah berubah",
+    "status sudah berubah",
+    "sudah diproses",
+    "sudah dilayani",
+    "sudah diperiksa",
+    "sudah diinput",
+    "sudah diisi",
+    "sudah selesai",
+    "sudah pindah",
+    "sudah di meja",
+    "sudah terdaftar",
+    "sudah ada kunjungan",
+    "meja lain",
+    "petugas lain",
+    "user lain",
+    "sedang diproses",
+    "sedang dibuka",
+    "sedang diperiksa",
+    "konflik",
+    "conflict",
+    "stale",
+    "out of date",
+    "already processed",
+    "already completed",
+    "already moved",
+    "already exists",
+    "already registered",
+    "tidak berada di antrian",
+    "bukan antrian meja",
+    "bukan di meja",
+    "data telah berubah",
+    "data sudah berubah",
+    "terkunci",
+    "locked",
+  ];
+  if (directPhrases.some((p) => msg.includes(p))) return true;
+
+  if (
+    msg.includes("status") &&
+    (msg.includes("berubah") ||
+      msg.includes("sudah") ||
+      msg.includes("berbeda") ||
+      msg.includes("tidak sesuai") ||
+      msg.includes("tidak valid") ||
+      msg.includes("bukan"))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function formatStatusConflictMessage(errOrMessage: unknown): string {
+  const raw =
+    errOrMessage instanceof Error
+      ? errOrMessage.message
+      : typeof errOrMessage === "string"
+        ? errOrMessage
+        : "";
+  const cleaned = raw.trim();
+  const base =
+    "Data tidak disimpan karena status pasien sudah berubah atau sudah diproses meja/petugas lain. Daftar antrian sedang dimuat ulang agar data tidak tertimpa.";
+  if (!cleaned) return base;
+  return `${base} (${cleaned})`;
+}
