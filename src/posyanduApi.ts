@@ -253,6 +253,45 @@ export async function listKunjunganApi(
   return [];
 }
 
+function extractKunjunganArray(data: unknown): KunjunganPosyandu[] {
+  if (Array.isArray(data)) return data as KunjunganPosyandu[];
+  if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    if (Array.isArray(obj.kunjungan)) return obj.kunjungan as KunjunganPosyandu[];
+    if (Array.isArray(obj.riwayat)) return obj.riwayat as KunjunganPosyandu[];
+    if (Array.isArray(obj.riwayat_sasaran)) return obj.riwayat_sasaran as KunjunganPosyandu[];
+    if (Array.isArray(obj.items)) return obj.items as KunjunganPosyandu[];
+    if (Array.isArray(obj.list)) return obj.list as KunjunganPosyandu[];
+  }
+  return [];
+}
+
+export async function riwayatSasaranApi(
+  auth: PosyanduAuthSession,
+  id_sasaran: string
+): Promise<KunjunganPosyandu[]> {
+  try {
+    const data = await callPosyanduApi<unknown>(
+      "riwayat_sasaran",
+      auth.username,
+      auth.password,
+      { id_sasaran }
+    );
+    return extractKunjunganArray(data);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : "";
+    const looksLikeUnknownAction =
+      msg.includes("action") ||
+      msg.includes("tidak dikenal") ||
+      msg.includes("tidak tersedia") ||
+      msg.includes("unknown");
+    if (!looksLikeUnknownAction) {
+      throw err;
+    }
+    return listKunjunganApi(auth, { id_sasaran });
+  }
+}
+
 export function simpanKunjunganApi(
   auth: PosyanduAuthSession,
   kunjungan: Record<string, unknown>

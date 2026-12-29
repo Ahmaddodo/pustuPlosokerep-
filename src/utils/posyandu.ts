@@ -523,6 +523,81 @@ export function tentukanJenisKunjungan(
   return hasPreviousSameYear ? "Lama" : "Baru";
 }
 
+/**
+ * Ambil maksimal `limit` kunjungan SEBELUM tanggal pelayanan,
+ * urut tanggal terbaru di atas (menurun). Kunjungan hari ini & id yang sedang diedit dikecualikan.
+ */
+export function getLatestPreviousVisits(
+  item: Pick<KunjunganPosyandu, "id_sasaran" | "id_kunjungan" | "tanggal"> | null | undefined,
+  riwayatList: KunjunganPosyandu[],
+  tanggalPelayanan?: string,
+  limit = 5
+): KunjunganPosyandu[] {
+  const prev = filterRiwayatSebelumnya(item, riwayatList, tanggalPelayanan);
+  const sorted = [...prev].sort((a, b) => {
+    const da = normalizeDateInput(a.tanggal);
+    const db = normalizeDateInput(b.tanggal);
+    if (da !== db) return db.localeCompare(da);
+    const ia = String(a.id_kunjungan || "");
+    const ib = String(b.id_kunjungan || "");
+    return ib.localeCompare(ia);
+  });
+  return limit > 0 ? sorted.slice(0, limit) : sorted;
+}
+
+export interface PreviousTBInfo {
+  tb: string;
+  tanggal: string;
+}
+
+/**
+ * Cari nilai Tinggi Badan (TB) terakhir dari kunjungan SEBELUM tanggal pelayanan.
+ * Mengembalikan null bila belum ada riwayat TB sebelumnya.
+ */
+export function findLastPreviousTB(
+  item: Pick<KunjunganPosyandu, "id_sasaran" | "id_kunjungan" | "tanggal"> | null | undefined,
+  riwayatList: KunjunganPosyandu[],
+  tanggalPelayanan?: string
+): PreviousTBInfo | null {
+  const sortedPrev = getLatestPreviousVisits(item, riwayatList, tanggalPelayanan, 0);
+  for (const row of sortedPrev) {
+    const rawTb = row.tb;
+    const num = Number(rawTb);
+    if (rawTb !== undefined && rawTb !== null && rawTb !== "" && Number.isFinite(num) && num > 0) {
+      return {
+        tb: String(rawTb).trim(),
+        tanggal: normalizeDateInput(row.tanggal),
+      };
+    }
+  }
+  return null;
+}
+
+export function formatRiwayatPenyakitDisplay(val: unknown): string {
+  if (val === null || val === undefined) return "Tidak tercatat";
+  if (Array.isArray(val)) {
+    const items = val.map((v) => String(v ?? "").trim()).filter(Boolean);
+    return items.length > 0 ? items.join(", ") : "Tidak tercatat";
+  }
+  if (typeof val === "object") {
+    const labels: Record<string, string> = {
+      hipertensi: "Hipertensi",
+      dm: "Diabetes Melitus",
+      stroke: "Stroke",
+      jantung: "Jantung",
+      asma: "Asma",
+      kanker: "Kanker",
+      kolesterol_tinggi: "Kolesterol Tinggi",
+    };
+    const items = Object.entries(val as Record<string, unknown>)
+      .filter(([, v]) => isYaValue(v))
+      .map(([k]) => labels[k] || k);
+    return items.length > 0 ? items.join(", ") : "Tidak Ada";
+  }
+  const s = String(val).trim();
+  return s || "Tidak tercatat";
+}
+
 export function getSuggestedTopikEdukasi(item: KunjunganPosyandu): string[] {
   const suggestions = new Set<string>();
   const td = previewTD(item.sistol, item.diastol);

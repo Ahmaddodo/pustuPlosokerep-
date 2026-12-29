@@ -1,10 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, AlertTriangle, ArrowLeft, Loader2, Save } from "lucide-react";
-import { listKunjunganApi, simpanKunjunganApi } from "../../posyanduApi";
-import type { KunjunganPosyandu, PosyanduAuthSession } from "../../posyanduTypes";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  History,
+  Loader2,
+  Save,
+} from "lucide-react";
+import { riwayatSasaranApi, simpanKunjunganApi } from "../../posyanduApi";
+import type {
+  KunjunganPosyandu,
+  PosyanduAuthSession,
+  SasaranPosyandu,
+} from "../../posyanduTypes";
+import { formatTanggalID } from "../../utils/format";
 import {
   clearDraft,
   extractRiwayatList,
+  findLastPreviousTB,
   formatStatusConflictMessage,
   getDraftKey,
   isLingkarPerutBerisiko,
@@ -14,14 +27,17 @@ import {
   previewTD,
   saveDraft,
   tentukanJenisKunjungan,
+  type PreviousTBInfo,
 } from "../../utils/posyandu";
 import { JenisBadge, KelompokBadge } from "./PosyanduFormControls";
+import { RiwayatPemeriksaanModal } from "./RiwayatPemeriksaanModal";
 
 interface Meja2PengukuranProps {
   auth: PosyanduAuthSession;
   posyandu: number;
   tanggal: string;
   item: KunjunganPosyandu;
+  sasaranMaster?: SasaranPosyandu | null;
   otherUserProcessingLabel?: string | null;
   onCancel: () => void;
   onSaved: (updated: KunjunganPosyandu) => void;
@@ -43,6 +59,7 @@ export function Meja2Pengukuran({
   posyandu,
   tanggal,
   item,
+  sasaranMaster,
   otherUserProcessingLabel,
   onCancel,
   onSaved,
@@ -51,13 +68,36 @@ export function Meja2Pengukuran({
 }: Meja2PengukuranProps) {
   const draftKey = getDraftKey(posyandu, tanggal, 2, String(item.id_sasaran));
 
+  const initialDraft = useMemo(() => loadDraft<Meja2FormState>(draftKey), [draftKey]);
+  const initialRiwayat = useMemo(() => extractRiwayatList(item), [item]);
+  const initialLastTb = useMemo(
+    () => findLastPreviousTB(item, initialRiwayat, tanggal),
+    [item, initialRiwayat, tanggal]
+  );
+
+  const hadDraftTbRef = useRef<boolean>(
+    Boolean(initialDraft && String(initialDraft.tb || "").trim() !== "")
+  );
+  const tbTouchedRef = useRef<boolean>(false);
+
   const [form, setForm] = useState<Meja2FormState>(() => {
-    const saved = loadDraft<Meja2FormState>(draftKey);
-    if (saved) return saved;
-    const defaultTb = item.tb || item.tb_terakhir || "";
+    if (initialDraft) {
+      return {
+        bb: String(initialDraft.bb ?? ""),
+        tb: String(initialDraft.tb ?? ""),
+        lingkar_perut: String(initialDraft.lingkar_perut ?? ""),
+        lila: String(initialDraft.lila ?? ""),
+        sistol: String(initialDraft.sistol ?? ""),
+        diastol: String(initialDraft.diastol ?? ""),
+      };
+    }
+    const existingTodayTb =
+      item.tb !== undefined && item.tb !== null && String(item.tb).trim() !== ""
+        ? String(item.tb).trim()
+        : "";
     return {
       bb: item.bb ? String(item.bb) : "",
-      tb: defaultTb ? String(defaultTb) : "",
+      tb: existingTodayTb || initialLastTb?.tb || "",
       lingkar_perut: item.lingkar_perut ? String(item.lingkar_perut) : "",
       lila: item.lila ? String(item.lila) : "",
       sistol: item.sistol ? String(item.sistol) : "",
@@ -65,10 +105,27 @@ export function Meja2Pengukuran({
     };
   });
 
+  const [inheritedTbInfo, setInheritedTbInfo] = useState<PreviousTBInfo | null>(
+    () =>
+      !hadDraftTbRef.current &&
+      !(item.tb !== undefined && item.tb !== null && String(item.tb).trim() !== "")
+        ? initialLastTb
+        : null
+  );
+
   const [saving, setSaving] = useState(false);
   const [hasConflict, setHasConflict] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const savingRef = useRef(false);
+
+  const [showRiwayatModal, setShowRiwayatModal] = useState(false);
+  const [riwayat, setRiwayat] = useState<KunjunganPosyandu[]>(() => initialRiwayat);
+  const [riwayatLoaded, setRiwayatLoaded] = useState<boolean>(
+    () => initialRiwayat.length > 0
+  );
+  const [loadingRiwayat, setLoadingRiwayat] = useState(false);
+  const [riwayatError, setRiwayatError] = useState<string | null>(null);
+  const fullRiwayatFetchedRef = useRef(false);
 
   useEffect(() => {
     saveDraft(draftKey, form);
@@ -80,35 +137,65 @@ export function Meja2Pengukuran({
     () => isLingkarPerutBerisiko(form.lingkar_perut, item.jenis_kelamin),
     [form.lingkar_perut, item.jenis_kelamin]
   );
-  const [riwayat, setRiwayat] = useState<KunjunganPosyandu[]>(() =>
-    extractRiwayatList(item)
-  );
-  const [riwayatLoaded, setRiwayatLoaded] = useState<boolean>(
-    () => extractRiwayatList(item).length > 0
-  );
 
   useEffect(() => {
-    const initial = extractRiwayatList(item);
-    if (initial.length > 0) {
-      setRiwayat(initial);
-      setRiwayatLoaded(true);
-      return;
-    }
     let cancelled = false;
-    listKunjunganApi(auth, { id_sasaran: String(item.id_sasaran) })
+    setLoadingRiwayat(true);
+    setRiwayatError(null);
+    riwayatSasaranApi(auth, String(item.id_sasaran))
       .then((rows) => {
-        if (!cancelled) {
-          setRiwayat(rows);
-          setRiwayatLoaded(true);
+        if (cancelled) return;
+        fullRiwayatFetchedRef.current = true;
+        setRiwayat(rows);
+        setRiwayatLoaded(true);
+        const lastTb = findLastPreviousTB(item, rows, tanggal);
+        if (lastTb && !tbTouchedRef.current && !hadDraftTbRef.current) {
+          const hasTodayTb =
+            item.tb !== undefined && item.tb !== null && String(item.tb).trim() !== "";
+          if (!hasTodayTb) {
+            setForm((prev) =>
+              prev.tb.trim() === "" ? { ...prev, tb: lastTb.tb } : prev
+            );
+            setInheritedTbInfo(lastTb);
+          }
         }
       })
-      .catch(() => {
-        if (!cancelled) setRiwayatLoaded(true);
+      .catch((err) => {
+        if (cancelled) return;
+        setRiwayatLoaded(true);
+        setRiwayatError(
+          err instanceof Error ? err.message : "Gagal memuat riwayat pemeriksaan."
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingRiwayat(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [auth, item]);
+  }, [auth, item, tanggal]);
+
+  const openRiwayatModal = () => {
+    setShowRiwayatModal(true);
+    if (!fullRiwayatFetchedRef.current && !loadingRiwayat) {
+      setLoadingRiwayat(true);
+      setRiwayatError(null);
+      riwayatSasaranApi(auth, String(item.id_sasaran))
+        .then((rows) => {
+          fullRiwayatFetchedRef.current = true;
+          setRiwayat(rows);
+          setRiwayatLoaded(true);
+        })
+        .catch((err) => {
+          setRiwayatError(
+            err instanceof Error ? err.message : "Gagal memuat riwayat pemeriksaan."
+          );
+        })
+        .finally(() => {
+          setLoadingRiwayat(false);
+        });
+    }
+  };
 
   const jenisKunjungan: "Baru" | "Lama" = useMemo(() => {
     if (riwayatLoaded || riwayat.length > 0) {
@@ -118,13 +205,48 @@ export function Meja2Pengukuran({
       ? "Lama"
       : "Baru";
   }, [item, riwayat, riwayatLoaded, tanggal]);
-  const isLama = jenisKunjungan === "Lama";
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (savingRef.current || hasConflict) return;
-    savingRef.current = true;
     setErrorMsg(null);
+
+    const bbNum = Number(form.bb);
+    const tbNum = Number(form.tb);
+    const lpNum = Number(form.lingkar_perut);
+    const lilaNum = Number(form.lila);
+    const sistolNum = Number(form.sistol);
+    const diastolNum = Number(form.diastol);
+
+    if (form.bb.trim() === "" || !Number.isFinite(bbNum) || bbNum <= 0) {
+      setErrorMsg("Berat badan wajib diisi.");
+      return;
+    }
+    if (form.tb.trim() === "" || !Number.isFinite(tbNum) || tbNum <= 0) {
+      setErrorMsg("Tinggi badan wajib diisi.");
+      return;
+    }
+    if (form.lingkar_perut.trim() === "" || !Number.isFinite(lpNum) || lpNum <= 0) {
+      setErrorMsg("Lingkar perut wajib diisi.");
+      return;
+    }
+    if (form.lila.trim() === "" || !Number.isFinite(lilaNum) || lilaNum <= 0) {
+      setErrorMsg("LiLA wajib diisi.");
+      return;
+    }
+    if (
+      form.sistol.trim() === "" ||
+      form.diastol.trim() === "" ||
+      !Number.isFinite(sistolNum) ||
+      !Number.isFinite(diastolNum) ||
+      sistolNum <= 0 ||
+      diastolNum <= 0
+    ) {
+      setErrorMsg("Tekanan darah (sistol & diastol) wajib diisi.");
+      return;
+    }
+
+    savingRef.current = true;
     setSaving(true);
 
     try {
@@ -183,20 +305,31 @@ export function Meja2Pengukuran({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="box-border w-full max-w-full space-y-[14px] sm:space-y-3">
+    <>
+    <form onSubmit={handleSubmit} noValidate className="box-border w-full max-w-full space-y-[14px] sm:space-y-3">
       {/* Header sasaran */}
       <div className="rounded-2xl border border-[#E5DDD0] bg-white p-[14px] sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onCancel}
+            className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] disabled:opacity-60 sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Kembali ke Antrian</span>
+          </button>
+          <button
+            type="button"
+            onClick={openRiwayatModal}
+            className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#CBE5DF] bg-[#F2FBF8] px-3.5 text-[15px] font-bold text-[#0D6B5F] transition-colors hover:bg-[#E6F5F1] sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
+          >
+            <History className="h-4 w-4 shrink-0" />
+            <span>Riwayat Pemeriksaan</span>
+          </button>
+        </div>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={onCancel}
-              className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] disabled:opacity-60 sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Kembali ke Antrian</span>
-            </button>
             <div className="flex flex-wrap items-center gap-1.5">
               <h2 className="text-[17px] font-bold leading-snug text-[#12332D] break-words sm:text-lg">
                 {item.nama || item.id_sasaran}
@@ -264,13 +397,18 @@ export function Meja2Pengukuran({
               inputMode="decimal"
               step="0.1"
               value={form.tb}
-              onChange={(e) => setForm({ ...form, tb: e.target.value })}
+              onChange={(e) => {
+                tbTouchedRef.current = true;
+                setForm({ ...form, tb: e.target.value });
+              }}
               placeholder="Contoh: 160"
               className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-[14px] py-[12px] font-mono text-[16px] font-bold text-[#12332D] focus:border-[#0F766E] focus:bg-white focus:outline-none sm:h-12 sm:px-3 sm:py-0 sm:text-base"
             />
-            {isLama && item.tb_terakhir ? (
-              <p className="mt-1 text-[13px] leading-snug text-[#546B66] sm:text-[10px]">
-                Terisi dari TB terakhir ({item.tb_terakhir} cm), bisa diubah.
+            {inheritedTbInfo ? (
+              <p className="mt-1 text-[13px] leading-snug text-[#546B66] sm:text-[11px]">
+                {inheritedTbInfo.tanggal
+                  ? `TB dari kunjungan ${formatTanggalID(inheritedTbInfo.tanggal)}, ubah bila diukur ulang`
+                  : `TB dari kunjungan terakhir (${inheritedTbInfo.tb} cm), ubah bila diukur ulang`}
               </p>
             ) : null}
           </div>
@@ -417,5 +555,17 @@ export function Meja2Pengukuran({
         )}
       </button>
     </form>
+
+    <RiwayatPemeriksaanModal
+      open={showRiwayatModal}
+      onClose={() => setShowRiwayatModal(false)}
+      item={item}
+      sasaranMaster={sasaranMaster}
+      tanggal={tanggal}
+      riwayat={riwayat}
+      loading={loadingRiwayat}
+      errorMsg={riwayatError}
+    />
+    </>
   );
 }

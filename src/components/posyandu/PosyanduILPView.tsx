@@ -9,12 +9,10 @@ import {
   Loader2,
   Lock,
   RefreshCw,
-  Trash2,
   X,
 } from "lucide-react";
 import {
   antrianHariIniApi,
-  hapusKunjunganApi,
   listSasaranApi,
 } from "../../posyanduApi";
 import type {
@@ -29,15 +27,15 @@ import {
   ANTRIAN_POLL_INTERVAL_MS,
   buildActiveLockKey,
   clearLocalActivePatientLock,
-  formatStatusConflictMessage,
   getActiveLocksStorageKey,
   getAlasanRujuk,
+  getKelompokUsia,
   getOrCreateTabSessionId,
   getPosyanduRoleLabel,
   getQueueItemProcessingInfo,
   getTodayISO,
+  hitungUmur,
   isItemRujuk,
-  isStatusConflictError,
   POSYANDU_LIST,
   readLocalActivePatientLocks,
   setLocalActivePatientLock,
@@ -81,6 +79,79 @@ function removeBySasaran(
   return list.filter((r) => String(r.id_sasaran) !== String(idSasaran));
 }
 
+function isIdLikeString(value: string, idSasaran: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  if (idSasaran && trimmed.toLowerCase() === idSasaran.toLowerCase()) return true;
+  return /^S-[a-f0-9]{6,}$/i.test(trimmed);
+}
+
+export function resolveSelesaiCardData(
+  item: KunjunganPosyandu,
+  sasaranById: Map<string, SasaranPosyandu>,
+  tanggalPelayanan: string
+): {
+  displayName: string;
+  umurKlusterText: string;
+  enrichedItem: KunjunganPosyandu;
+} {
+  const idSasaran = String(item.id_sasaran || "").trim();
+  const master = idSasaran ? sasaranById.get(idSasaran) : undefined;
+
+  const masterNama = String(master?.nama ?? "").trim();
+  const itemNama = String(item.nama ?? "").trim();
+
+  const resolvedNama =
+    masterNama && !isIdLikeString(masterNama, idSasaran)
+      ? masterNama
+      : itemNama && !isIdLikeString(itemNama, idSasaran)
+        ? itemNama
+        : "";
+  const displayName = resolvedNama || "Memuat nama...";
+
+  const rawBirth =
+    master?.tanggal_lahir ||
+    (typeof master?.tgl_lahir === "string" ? master.tgl_lahir : "") ||
+    item.tanggal_lahir ||
+    (typeof item.tgl_lahir === "string" ? item.tgl_lahir : "");
+  const birthStr = String(rawBirth || "").trim();
+
+  const refDate = String(tanggalPelayanan || item.tanggal || "").trim();
+  const umurFromDob = birthStr ? hitungUmur(birthStr, refDate) : null;
+  const fallbackUmurRaw = item.umur ?? master?.umur;
+  const fallbackUmurNum =
+    fallbackUmurRaw !== undefined &&
+    fallbackUmurRaw !== null &&
+    fallbackUmurRaw !== ""
+      ? Number(fallbackUmurRaw)
+      : NaN;
+  const umur =
+    umurFromDob !== null
+      ? umurFromDob
+      : Number.isFinite(fallbackUmurNum) && fallbackUmurNum >= 0
+        ? Math.floor(fallbackUmurNum)
+        : null;
+
+  const kelompok =
+    getKelompokUsia(umur) ||
+    String(item.kelompok || master?.kelompok || "").trim();
+
+  const parts: string[] = [];
+  if (umur !== null) parts.push(`${umur} tahun`);
+  if (kelompok) parts.push(kelompok);
+  const umurKlusterText = parts.join(" · ");
+
+  const enrichedItem: KunjunganPosyandu = {
+    ...item,
+    ...(resolvedNama ? { nama: resolvedNama } : { nama: "" }),
+    ...(birthStr ? { tanggal_lahir: birthStr } : {}),
+    ...(umur !== null ? { umur } : {}),
+    ...(kelompok ? { kelompok } : {}),
+  };
+
+  return { displayName, umurKlusterText, enrichedItem };
+}
+
 export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   const todayISO = useMemo(() => getTodayISO(), []);
   const posyanduNum =
@@ -109,7 +180,6 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   const [isMeja1FormOpen, setIsMeja1FormOpen] = useState(false);
   const [viewSelesaiItem, setViewSelesaiItem] =
     useState<KunjunganPosyandu | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showSelesaiList, setShowSelesaiList] = useState(true);
   const [localLocks, setLocalLocks] = useState<Record<string, ActivePatientLock>>(
     () => readLocalActivePatientLocks()
@@ -118,7 +188,6 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   const tabIdRef = useRef<string>(getOrCreateTabSessionId());
   const antrianReqIdRef = useRef(0);
   const antrianInFlightRef = useRef(false);
-  const deletingRef = useRef<Set<string>>(new Set());
 
   const currentUserIdentifiers = useMemo(
     () =>
@@ -211,7 +280,6 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     const timer = window.setInterval(() => {
       if (document.hidden) return;
       if (antrianInFlightRef.current) return;
-      if (deletingRef.current.size > 0) return;
       void loadAntrian({ silent: true });
     }, ANTRIAN_POLL_INTERVAL_MS);
     return () => {
@@ -353,49 +421,28 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     void loadAntrian({ silent: true });
   };
 
-  async function handleDeleteKunjungan(item: KunjunganPosyandu) {
-    const idKunjungan = String(item.id_kunjungan || "");
-    if (!idKunjungan) {
-      onToast("error", "ID kunjungan tidak ditemukan.");
-      return;
+  const sasaranById = useMemo(() => {
+    const map = new Map<string, SasaranPosyandu>();
+    for (const s of sasaranList) {
+      const id = String(s.id_sasaran || "").trim();
+      if (id) map.set(id, s);
     }
-    if (deletingRef.current.has(idKunjungan)) return;
-    deletingRef.current.add(idKunjungan);
-    setDeletingId(idKunjungan);
-    try {
-      await hapusKunjunganApi(auth, idKunjungan, {
-        id_sasaran: String(item.id_sasaran),
-        tanggal,
-        posyandu,
-      });
-      const sid = String(item.id_sasaran);
-      setAntrian((prev) => ({
-        meja2: removeBySasaran(prev.meja2, sid),
-        meja4: removeBySasaran(prev.meja4, sid),
-        meja5: removeBySasaran(prev.meja5, sid),
-        selesai: removeBySasaran(prev.selesai, sid),
-      }));
-      if (viewSelesaiItem && String(viewSelesaiItem.id_sasaran) === sid) {
-        setViewSelesaiItem(null);
-      }
-      onToast("success", `Kunjungan ${item.nama || "sasaran"} dihapus.`);
-      void loadAntrian({ silent: true });
-    } catch (err) {
-      if (isStatusConflictError(err)) {
-        const conflictMsg = formatStatusConflictMessage(err);
-        setErrorMsg(conflictMsg);
-        onToast("error", conflictMsg);
-        void loadAntrian({ silent: true });
-      } else {
-        const msg =
-          err instanceof Error ? err.message : "Gagal menghapus kunjungan.";
-        onToast("error", msg);
-      }
-    } finally {
-      deletingRef.current.delete(idKunjungan);
-      setDeletingId(null);
-    }
-  }
+    return map;
+  }, [sasaranList]);
+
+  const selesaiEntries = useMemo(
+    () =>
+      antrian.selesai.map((item) => ({
+        raw: item,
+        ...resolveSelesaiCardData(item, sasaranById, tanggal),
+      })),
+    [antrian.selesai, sasaranById, tanggal]
+  );
+
+  const viewSelesaiDisplay = useMemo(() => {
+    if (!viewSelesaiItem) return null;
+    return resolveSelesaiCardData(viewSelesaiItem, sasaranById, tanggal);
+  }, [viewSelesaiItem, sasaranById, tanggal]);
 
   const tabs: {
     id: MejaAktif;
@@ -686,6 +733,10 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
             posyandu={posyandu}
             tanggal={tanggal}
             item={selectedItem}
+            sasaranMaster={
+              sasaranById.get(String(selectedItem.id_sasaran || "").trim()) ??
+              null
+            }
             otherUserProcessingLabel={
               selectedProcessingInfo?.isProcessingByOther ||
               selectedProcessingInfo?.isMovedOrDone
@@ -704,6 +755,10 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
             posyandu={posyandu}
             tanggal={tanggal}
             item={selectedItem}
+            sasaranMaster={
+              sasaranById.get(String(selectedItem.id_sasaran || "").trim()) ??
+              null
+            }
             otherUserProcessingLabel={
               selectedProcessingInfo?.isProcessingByOther ||
               selectedProcessingInfo?.isMovedOrDone
@@ -832,73 +887,60 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
           <button
             type="button"
             onClick={() => setShowSelesaiList((p) => !p)}
+            aria-expanded={showSelesaiList}
             className="flex min-h-[48px] w-full items-center justify-between gap-2 text-left sm:min-h-11"
           >
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0D7A6E]" />
               <h2 className="text-[17px] font-bold text-[#12332D] sm:text-base">
-                Selesai Hari Ini ({antrian.selesai.length})
+                Selesai Hari Ini ({selesaiEntries.length})
               </h2>
             </div>
-            <span className="text-[13px] font-semibold text-[#0D6B5F] sm:text-xs">
-              {showSelesaiList ? "Sembunyikan" : "Tampilkan"}
+            <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-[#0D6B5F] sm:text-xs">
+              {showSelesaiList
+                ? "Sembunyikan"
+                : `Tampilkan (${selesaiEntries.length})`}
             </span>
           </button>
 
           {showSelesaiList ? (
-            antrian.selesai.length === 0 ? (
+            selesaiEntries.length === 0 ? (
               <p className="mt-2 text-[13px] text-[#546B66] sm:text-xs">
                 Belum ada pelayanan yang selesai hari ini.
               </p>
             ) : (
               <div className="mt-2.5 space-y-2.5 sm:space-y-2">
-                {antrian.selesai.map((item) => {
-                  const rujuk = isItemRujuk(item);
-                  const idK = String(item.id_kunjungan || "");
+                {selesaiEntries.map(({ raw, displayName, umurKlusterText, enrichedItem }) => {
+                  const rujuk = isItemRujuk(enrichedItem);
+                  const idK = String(raw.id_kunjungan || "");
                   return (
-                    <div
-                      key={idK || item.id_sasaran}
-                      className="flex min-h-[56px] flex-wrap items-center justify-between gap-2 rounded-xl border border-[#DCE8E4] bg-white p-[14px] sm:min-h-0 sm:p-3"
+                    <button
+                      key={idK || raw.id_sasaran}
+                      type="button"
+                      onClick={() => setViewSelesaiItem(enrichedItem)}
+                      className="flex min-h-[56px] w-full flex-col items-start rounded-xl border border-[#DCE8E4] bg-white p-[14px] text-left transition-colors hover:border-[#0F766E] sm:min-h-0 sm:p-3"
                     >
-                      <button
-                        type="button"
-                        onClick={() => setViewSelesaiItem(item)}
-                        className="min-h-[44px] min-w-0 flex-1 text-left sm:min-h-0"
-                      >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[16px] font-bold leading-snug text-[#12332D] break-words sm:text-sm">
-                            {item.nama || item.id_sasaran}
+                      <div className="flex w-full flex-wrap items-center gap-1.5">
+                        <span className="text-[16px] font-bold leading-snug text-[#12332D] break-words sm:text-sm">
+                          {displayName}
+                        </span>
+                        <JenisBadge jenis={enrichedItem.jenis_kunjungan} />
+                        {rujuk ? (
+                          <span className="rounded-md bg-[#FDECEE] px-1.5 py-0.5 text-[13px] font-bold text-[#B4233D] sm:text-[10px]">
+                            Dirujuk
                           </span>
-                          <JenisBadge jenis={item.jenis_kunjungan} />
-                          <KelompokBadge kelompok={item.kelompok} />
-                          {rujuk ? (
-                            <span className="rounded-md bg-[#FDECEE] px-1.5 py-0.5 text-[13px] font-bold text-[#B4233D] sm:text-[10px]">
-                              Dirujuk
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="mt-0.5 text-[13px] text-[#546B66] sm:text-xs">
-                          TD {item.sistol || "-"}/{item.diastol || "-"} · BB{" "}
-                          {item.bb || "-"} kg · GDS {item.gds || "-"}
+                        ) : null}
+                      </div>
+                      {umurKlusterText ? (
+                        <p className="mt-0.5 text-[13px] font-medium text-[#3D5550] sm:text-xs">
+                          {umurKlusterText}
                         </p>
-                      </button>
-
-                      {idK ? (
-                        <button
-                          type="button"
-                          disabled={deletingId === idK}
-                          onClick={() => handleDeleteKunjungan(item)}
-                          aria-label={`Hapus kunjungan ${item.nama || ""}`}
-                          className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] text-[#B4233D] hover:bg-[#FDECEE] disabled:opacity-50 sm:h-11 sm:w-11"
-                        >
-                          {deletingId === idK ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-4 w-4" />
-                          )}
-                        </button>
                       ) : null}
-                    </div>
+                      <p className="mt-0.5 text-[13px] text-[#546B66] sm:text-xs">
+                        TD {raw.sistol || "-"}/{raw.diastol || "-"} · BB{" "}
+                        {raw.bb || "-"} kg · GDS {raw.gds || "-"}
+                      </p>
+                    </button>
                   );
                 })}
               </div>
@@ -908,7 +950,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
       ) : null}
 
       {/* Modal detail kartu bantu (Meja 3) untuk pasien selesai */}
-      {viewSelesaiItem ? (
+      {viewSelesaiItem && viewSelesaiDisplay ? (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-[#102622]/50 p-3 sm:items-center sm:p-4"
           role="dialog"
@@ -918,9 +960,12 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
             <div className="mb-3 flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="text-[17px] font-bold text-[#12332D] break-words sm:text-lg">
-                  {viewSelesaiItem.nama || viewSelesaiItem.id_sasaran}
+                  {viewSelesaiDisplay.displayName}
                 </h3>
                 <p className="text-[13px] text-[#546B66] sm:text-xs">
+                  {viewSelesaiDisplay.umurKlusterText
+                    ? `${viewSelesaiDisplay.umurKlusterText} · `
+                    : ""}
                   Kartu Bantu Pelayanan · {formatTanggalID(viewSelesaiItem.tanggal || tanggal)}
                 </p>
               </div>
@@ -933,7 +978,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <Meja3Ringkasan item={viewSelesaiItem} title="Ringkasan Hasil & Riwayat" />
+            <Meja3Ringkasan item={viewSelesaiDisplay.enrichedItem} title="Ringkasan Hasil & Riwayat" />
             {(viewSelesaiItem.kesepakatan || viewSelesaiItem.edukasi || viewSelesaiItem.keterangan) ? (
               <div className="mt-3 space-y-1.5 rounded-2xl border border-[#E5DDD0] bg-[#FAF7F2] p-[14px] text-[13px] text-[#162E2A] sm:p-3 sm:text-xs">
                 {viewSelesaiItem.edukasi ? (

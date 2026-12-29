@@ -1,12 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, AlertTriangle, ArrowLeft, Loader2, Save } from "lucide-react";
-import { listKunjunganApi, simpanKunjunganApi } from "../../posyanduApi";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  History,
+  Loader2,
+  Save,
+} from "lucide-react";
+import { riwayatSasaranApi, simpanKunjunganApi } from "../../posyanduApi";
 import type {
   AksData,
   KunjunganPosyandu,
   NormalGangguan,
   PosyanduAuthSession,
   PumaData,
+  SasaranPosyandu,
   SkilasData,
   TbcData,
   YaTidak,
@@ -45,12 +53,14 @@ import {
   NormalGangguanToggle,
   YaTidakToggle,
 } from "./PosyanduFormControls";
+import { RiwayatPemeriksaanModal } from "./RiwayatPemeriksaanModal";
 
 interface Meja4PelayananProps {
   auth: PosyanduAuthSession;
   posyandu: number;
   tanggal: string;
   item: KunjunganPosyandu;
+  sasaranMaster?: SasaranPosyandu | null;
   otherUserProcessingLabel?: string | null;
   onCancel: () => void;
   onSaved: (updated: KunjunganPosyandu) => void;
@@ -116,6 +126,7 @@ export function Meja4Pelayanan({
   posyandu,
   tanggal,
   item,
+  sasaranMaster,
   otherUserProcessingLabel,
   onCancel,
   onSaved,
@@ -135,26 +146,30 @@ export function Meja4Pelayanan({
     () => extractRiwayatList(item).length > 0
   );
   const [loadingRiwayat, setLoadingRiwayat] = useState(false);
+  const [riwayatError, setRiwayatError] = useState<string | null>(null);
+  const [showRiwayatModal, setShowRiwayatModal] = useState(false);
+  const fullRiwayatFetchedRef = useRef(false);
 
-  // Jika backend belum menyertakan riwayat_sasaran pada item antrian, muat via list_kunjungan
+  // Muat riwayat lengkap via action riwayat_sasaran (fallback list_kunjungan)
   useEffect(() => {
-    const initial = extractRiwayatList(item);
-    if (initial.length > 0) {
-      setRiwayat(initial);
-      setRiwayatLoaded(true);
-      return;
-    }
     let cancelled = false;
     setLoadingRiwayat(true);
-    listKunjunganApi(auth, { id_sasaran: String(item.id_sasaran) })
+    setRiwayatError(null);
+    riwayatSasaranApi(auth, String(item.id_sasaran))
       .then((rows) => {
         if (!cancelled) {
+          fullRiwayatFetchedRef.current = true;
           setRiwayat(rows);
           setRiwayatLoaded(true);
         }
       })
-      .catch(() => {
-        if (!cancelled) setRiwayatLoaded(true);
+      .catch((err) => {
+        if (!cancelled) {
+          setRiwayatLoaded(true);
+          setRiwayatError(
+            err instanceof Error ? err.message : "Gagal memuat riwayat pemeriksaan."
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingRiwayat(false);
@@ -163,6 +178,28 @@ export function Meja4Pelayanan({
       cancelled = true;
     };
   }, [auth, item]);
+
+  const openRiwayatModal = () => {
+    setShowRiwayatModal(true);
+    if (!fullRiwayatFetchedRef.current && !loadingRiwayat) {
+      setLoadingRiwayat(true);
+      setRiwayatError(null);
+      riwayatSasaranApi(auth, String(item.id_sasaran))
+        .then((rows) => {
+          fullRiwayatFetchedRef.current = true;
+          setRiwayat(rows);
+          setRiwayatLoaded(true);
+        })
+        .catch((err) => {
+          setRiwayatError(
+            err instanceof Error ? err.message : "Gagal memuat riwayat pemeriksaan."
+          );
+        })
+        .finally(() => {
+          setLoadingRiwayat(false);
+        });
+    }
+  };
 
   const jenisKunjungan: "Baru" | "Lama" = useMemo(() => {
     if (riwayatLoaded || riwayat.length > 0) {
@@ -379,18 +416,29 @@ export function Meja4Pelayanan({
   }
 
   return (
+    <>
     <form onSubmit={handleSubmit} className="box-border w-full max-w-full space-y-[14px] sm:space-y-3">
       {/* Header */}
       <div className="rounded-2xl border border-[#E5DDD0] bg-white p-[14px] sm:p-4">
-        <button
-          type="button"
-          disabled={saving}
-          onClick={onCancel}
-          className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] disabled:opacity-60 sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          <span>Kembali ke Antrian</span>
-        </button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onCancel}
+            className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] disabled:opacity-60 sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Kembali ke Antrian</span>
+          </button>
+          <button
+            type="button"
+            onClick={openRiwayatModal}
+            className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#CBE5DF] bg-[#F2FBF8] px-3.5 text-[15px] font-bold text-[#0D6B5F] transition-colors hover:bg-[#E6F5F1] sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
+          >
+            <History className="h-4 w-4 shrink-0" />
+            <span>Riwayat Pemeriksaan</span>
+          </button>
+        </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <h2 className="text-[17px] font-bold leading-snug text-[#12332D] sm:text-lg break-words">
             {item.nama || item.id_sasaran}
@@ -952,5 +1000,17 @@ export function Meja4Pelayanan({
         )}
       </button>
     </form>
+
+    <RiwayatPemeriksaanModal
+      open={showRiwayatModal}
+      onClose={() => setShowRiwayatModal(false)}
+      item={item}
+      sasaranMaster={sasaranMaster}
+      tanggal={tanggal}
+      riwayat={riwayat}
+      loading={loadingRiwayat}
+      errorMsg={riwayatError}
+    />
+    </>
   );
 }
