@@ -170,12 +170,39 @@ export const AKS_ITEMS: {
   },
 ];
 
-export function getTodayISO(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
+export function getTodayISO(refDate: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(refDate);
+    const y = parts.find((p) => p.type === "year")?.value;
+    const m = parts.find((p) => p.type === "month")?.value;
+    const d = parts.find((p) => p.type === "day")?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback UTC+7 (Asia/Jakarta tidak memakai DST)
+  }
+  const j = new Date(refDate.getTime() + 7 * 60 * 60 * 1000);
+  const y = j.getUTCFullYear();
+  const m = String(j.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(j.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+export function filterSelesaiByTanggal(
+  list: KunjunganPosyandu[],
+  tanggalPelayanan: string
+): KunjunganPosyandu[] {
+  const target = normalizeDateInput(tanggalPelayanan);
+  if (!target || !/^\d{4}-\d{2}-\d{2}$/.test(target)) return [];
+  return list.filter((item) => {
+    if (!item) return false;
+    const rowDate = normalizeDateInput(item.tanggal);
+    return rowDate === target;
+  });
 }
 
 export function addOneMonthISO(dateStr: string): string {

@@ -22,11 +22,12 @@ import type {
   PosyanduAuthSession,
   SasaranPosyandu,
 } from "../../posyanduTypes";
-import { formatTanggalID } from "../../utils/format";
+import { formatTanggalID, normalizeDateInput } from "../../utils/format";
 import {
   ANTRIAN_POLL_INTERVAL_MS,
   buildActiveLockKey,
   clearLocalActivePatientLock,
+  filterSelesaiByTanggal,
   getActiveLocksStorageKey,
   getAlasanRujuk,
   getKelompokUsia,
@@ -360,14 +361,16 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   }, [antrian]);
 
   const handleDateChange = (nextDate: string) => {
-    if (!nextDate) return;
-    if (nextDate > todayISO) {
-      setErrorMsg("Tanggal pelayanan tidak boleh melebihi hari ini.");
-      onToast("error", "Tanggal pelayanan tidak boleh melebihi hari ini.");
+    const normalized = normalizeDateInput(nextDate);
+    if (!normalized) return;
+    if (normalized > todayISO) {
+      setErrorMsg("Tanggal pelayanan tidak boleh melebihi hari ini");
+      onToast("error", "Tanggal pelayanan tidak boleh melebihi hari ini");
+      setTanggal(todayISO);
       return;
     }
     setErrorMsg(null);
-    setTanggal(nextDate);
+    setTanggal(normalized);
   };
 
   // Setelah simpan meja berhasil, perbarui state & langsung muat ulang antrian dari server
@@ -432,12 +435,17 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
 
   const selesaiEntries = useMemo(
     () =>
-      antrian.selesai.map((item) => ({
+      filterSelesaiByTanggal(antrian.selesai, tanggal).map((item) => ({
         raw: item,
         ...resolveSelesaiCardData(item, sasaranById, tanggal),
       })),
     [antrian.selesai, sasaranById, tanggal]
   );
+
+  const isSelectedToday = normalizeDateInput(tanggal) === todayISO;
+  const selesaiTitle = isSelectedToday
+    ? `Selesai Hari Ini (${selesaiEntries.length})`
+    : `Selesai ${formatTanggalID(tanggal)} (${selesaiEntries.length})`;
 
   const viewSelesaiDisplay = useMemo(() => {
     if (!viewSelesaiItem) return null;
@@ -893,7 +901,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-[#0D7A6E]" />
               <h2 className="text-[17px] font-bold text-[#12332D] sm:text-base">
-                Selesai Hari Ini ({selesaiEntries.length})
+                {selesaiTitle}
               </h2>
             </div>
             <span className="shrink-0 whitespace-nowrap text-[13px] font-semibold text-[#0D6B5F] sm:text-xs">
@@ -906,7 +914,9 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
           {showSelesaiList ? (
             selesaiEntries.length === 0 ? (
               <p className="mt-2 text-[13px] text-[#546B66] sm:text-xs">
-                Belum ada pelayanan yang selesai hari ini.
+                {isSelectedToday
+                  ? "Belum ada pelayanan yang selesai hari ini."
+                  : `Belum ada pelayanan yang selesai pada ${formatTanggalID(tanggal)}.`}
               </p>
             ) : (
               <div className="mt-2.5 space-y-2.5 sm:space-y-2">
