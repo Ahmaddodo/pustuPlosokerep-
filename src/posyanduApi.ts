@@ -340,29 +340,69 @@ export async function listSasaranRiilApi(
   if (posyandu && posyandu >= 1 && posyandu <= 4) {
     payload.posyandu = posyandu;
   }
-  const data = await callPosyanduApi<
-    SasaranRiilRow[] | { items?: SasaranRiilRow[]; rows?: SasaranRiilRow[]; sasaran_riil?: SasaranRiilRow[] }
-  >("list_sasaran_riil", auth.username, auth.password, payload);
+  const data = await callPosyanduApi<unknown>(
+    "list_sasaran_riil",
+    auth.username,
+    auth.password,
+    payload
+  );
 
-  if (Array.isArray(data)) return data;
-  if (data && Array.isArray(data.sasaran_riil)) return data.sasaran_riil;
-  if (data && Array.isArray(data.items)) return data.items;
-  if (data && Array.isArray(data.rows)) return data.rows;
-  return [];
+  if (!Array.isArray(data)) {
+    throw new Error("Format data list_sasaran_riil dari server bukan array.");
+  }
+
+  return data
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((r) => {
+      const laki = Number(r.laki_laki ?? 0);
+      const perempuan = Number(r.perempuan ?? 0);
+      const safeLaki = Number.isFinite(laki) ? laki : 0;
+      const safePerempuan = Number.isFinite(perempuan) ? perempuan : 0;
+      const rawTotal = r.total;
+      const parsedTotal =
+        rawTotal !== undefined && rawTotal !== null && rawTotal !== ""
+          ? Number(rawTotal)
+          : NaN;
+      return {
+        posyandu: Number(r.posyandu),
+        kelompok_umur: String(r.kelompok_umur ?? "").trim() as SasaranRiilRow["kelompok_umur"],
+        laki_laki: safeLaki,
+        perempuan: safePerempuan,
+        total: Number.isFinite(parsedTotal) ? parsedTotal : safeLaki + safePerempuan,
+        periode: String(r.periode ?? "").trim(),
+        keterangan: String(r.keterangan ?? "").trim(),
+      };
+    });
 }
 
 export function simpanSasaranRiilApi(
   auth: PosyanduAuthSession,
   rows: SasaranRiilRow[],
   keterangan?: string
-): Promise<{ rows?: SasaranRiilRow[]; sasaran_riil?: SasaranRiilRow[]; updated?: number }> {
-  return callPosyanduApi(
+): Promise<{ updated?: number; total?: number; sasaran_riil?: SasaranRiilRow[] }> {
+  const trimmedKet = keterangan?.trim();
+  const cleanRows = rows.map((r) => {
+    const laki = Math.max(0, Math.round(Number(r.laki_laki) || 0));
+    const perempuan = Math.max(0, Math.round(Number(r.perempuan) || 0));
+    return {
+      posyandu: Number(r.posyandu),
+      kelompok_umur: String(r.kelompok_umur ?? "").trim(),
+      laki_laki: laki,
+      perempuan,
+      total: laki + perempuan,
+      periode: String(r.periode ?? "").trim(),
+      keterangan: String(r.keterangan ?? trimmedKet ?? "").trim(),
+    };
+  });
+
+  return callPosyanduApi<{ updated?: number; total?: number; sasaran_riil?: SasaranRiilRow[] }>(
     "simpan_sasaran_riil",
     auth.username,
     auth.password,
     {
-      sasaran_riil: rows,
-      ...(keterangan ? { keterangan } : {}),
+      sasaran_riil: cleanRows,
+      ...(trimmedKet ? { keterangan: trimmedKet } : {}),
     }
   );
 }
+

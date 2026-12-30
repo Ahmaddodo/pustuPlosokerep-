@@ -16,6 +16,7 @@ interface SasaranRiilSettingsViewProps {
   auth: PosyanduAuthSession;
   rows: SasaranRiilRow[];
   usingFallbackData: boolean;
+  loadError?: string | null;
   onSaved: (updated: SasaranRiilRow[]) => void;
   onToast: (type: "success" | "error", text: string) => void;
 }
@@ -24,6 +25,7 @@ export function SasaranRiilSettingsView({
   auth,
   rows,
   usingFallbackData,
+  loadError,
   onSaved,
   onToast,
 }: SasaranRiilSettingsViewProps) {
@@ -109,8 +111,12 @@ export function SasaranRiilSettingsView({
     savingRef.current = true;
     setSaving(true);
     try {
-      await simpanSasaranRiilApi(auth, payloadRows, keteranganLog.trim() || undefined);
-      onSaved(payloadRows);
+      const res = await simpanSasaranRiilApi(auth, payloadRows, keteranganLog.trim() || undefined);
+      const savedRows =
+        Array.isArray(res?.sasaran_riil) && res.sasaran_riil.length > 0
+          ? normalizeSasaranRiilRows(res.sasaran_riil)
+          : payloadRows;
+      onSaved(savedRows);
       const msg = "Data sasaran riil berhasil disimpan dan dicatat ke log_aktivitas.";
       setSuccessMsg(msg);
       setKeteranganLog("");
@@ -160,18 +166,23 @@ export function SasaranRiilSettingsView({
         ) : null}
       </div>
 
-      {usingFallbackData ? (
+      {loadError ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-xs font-medium text-[#9E1C2B]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{loadError}</span>
+        </div>
+      ) : usingFallbackData ? (
         <div
           role="status"
           className="flex items-start gap-2 rounded-xl border border-[#F3D892] bg-[#FEF9EC] px-3.5 py-2.5 text-xs font-medium text-[#9A6200]"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            Sheet <code>sasaran_riil</code> belum terbaca dari server Posyandu —
-            menampilkan angka awal resmi RW 1–7 (total 2.327 orang). Pastikan
-            action <code>list_sasaran_riil</code> dan{" "}
-            <code>simpan_sasaran_riil</code> sudah ditambahkan ke Apps Script
-            untuk menyimpan perubahan ke spreadsheet.
+            Sheet <code>sasaran_riil</code> belum terbaca dari server Posyandu (data kosong) —
+            menampilkan angka awal resmi RW 1–7 (total 2.327 orang).
           </span>
         </div>
       ) : null}

@@ -222,6 +222,7 @@ export function PosyanduLaporanView({
     cloneDefaultSasaranRiil()
   );
   const [sasaranRiilUsingFallback, setSasaranRiilUsingFallback] = useState(false);
+  const [sasaranRiilError, setSasaranRiilError] = useState<string | null>(null);
   const [loadingSasaranRiil, setLoadingSasaranRiil] = useState(false);
   const [dataSasaranReport, setDataSasaranReport] =
     useState<LaporanDataSasaranResult | null>(null);
@@ -398,22 +399,30 @@ export function PosyanduLaporanView({
 
   const loadSasaranRiil = useCallback(async (): Promise<SasaranRiilRow[]> => {
     setLoadingSasaranRiil(true);
+    setSasaranRiilError(null);
     try {
       const rows = await listSasaranRiilApi(auth);
       if (rows.length > 0) {
         const normalized = normalizeSasaranRiilRows(rows);
         setSasaranRiilRows(normalized);
         setSasaranRiilUsingFallback(false);
+        setSasaranRiilError(null);
         return normalized;
       }
       const fallback = cloneDefaultSasaranRiil();
       setSasaranRiilRows(fallback);
       setSasaranRiilUsingFallback(true);
+      setSasaranRiilError(null);
       return fallback;
-    } catch {
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : "Gagal memuat sasaran_riil dari server Posyandu.";
       const fallback = cloneDefaultSasaranRiil();
       setSasaranRiilRows(fallback);
       setSasaranRiilUsingFallback(true);
+      setSasaranRiilError(msg);
       return fallback;
     } finally {
       setLoadingSasaranRiil(false);
@@ -1516,14 +1525,22 @@ export function PosyanduLaporanView({
           </div>
         ) : dataSasaranReport ? (
           <div className="space-y-5">
-            {sasaranRiilUsingFallback ? (
+            {sasaranRiilError ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-xs font-medium text-[#9E1C2B] print:hidden"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{sasaranRiilError}</span>
+              </div>
+            ) : sasaranRiilUsingFallback ? (
               <div
                 role="status"
                 className="flex items-start gap-2 rounded-xl border border-[#F3D892] bg-[#FEF9EC] px-3.5 py-2.5 text-xs font-medium text-[#9A6200] print:hidden"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
-                  Sheet <code>sasaran_riil</code> belum aktif di server — memakai
+                  Sheet <code>sasaran_riil</code> belum terbaca atau masih kosong di server — memakai
                   angka awal resmi RW 1–7 (total 2.327 orang).
                 </span>
               </div>
@@ -1733,9 +1750,11 @@ export function PosyanduLaporanView({
             auth={auth}
             rows={sasaranRiilRows}
             usingFallbackData={sasaranRiilUsingFallback}
+            loadError={sasaranRiilError}
             onSaved={(updated) => {
               setSasaranRiilRows(updated);
               setSasaranRiilUsingFallback(false);
+              setSasaranRiilError(null);
             }}
             onToast={onToast}
           />
