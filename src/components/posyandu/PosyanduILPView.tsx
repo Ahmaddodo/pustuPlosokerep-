@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  FileBarChart2,
   HeartHandshake,
   Loader2,
   Lock,
@@ -47,6 +48,7 @@ import { Meja2Pengukuran } from "./Meja2Pengukuran";
 import { Meja3Ringkasan } from "./Meja3Ringkasan";
 import { Meja4Pelayanan } from "./Meja4Pelayanan";
 import { Meja5Penyuluhan } from "./Meja5Penyuluhan";
+import { PosyanduLaporanView } from "./PosyanduLaporanView";
 import { JenisBadge, KelompokBadge } from "./PosyanduFormControls";
 
 interface PosyanduILPViewProps {
@@ -167,6 +169,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   );
   const [tanggal, setTanggal] = useState<string>(todayISO);
   const [activeTab, setActiveTab] = useState<MejaAktif>(1);
+  const [showLaporan, setShowLaporan] = useState(false);
   const [filterKelompok, setFilterKelompok] = useState<"semua" | "Dewasa" | "Lansia">("semua");
 
   const [sasaranList, setSasaranList] = useState<SasaranPosyandu[]>([]);
@@ -506,6 +509,17 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     localLocks,
   ]);
 
+  if (showLaporan) {
+    return (
+      <PosyanduLaporanView
+        auth={auth}
+        onToast={onToast}
+        initialPosyandu={posyandu}
+        onBack={() => setShowLaporan(false)}
+      />
+    );
+  }
+
   return (
     <div className="box-border w-full max-w-full min-w-0 space-y-3 overflow-x-clip lg:overflow-x-visible">
       {/* Header & kontrol Posyandu + Tanggal */}
@@ -528,6 +542,14 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
               {isKaderLocked ? `Posyandu ${posyanduNum}` : "Semua Posyandu (1–4)"}
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowLaporan(true)}
+            className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[#0F766E] bg-[#E6F5F1] px-3.5 text-sm font-bold text-[#0A6258] transition-colors hover:bg-[#D5EEE7]"
+          >
+            <FileBarChart2 className="h-4 w-4 shrink-0" />
+            <span>Laporan</span>
+          </button>
         </div>
 
         <div className="mt-3.5 grid grid-cols-1 gap-[14px] sm:mt-3 sm:grid-cols-12 sm:gap-2">

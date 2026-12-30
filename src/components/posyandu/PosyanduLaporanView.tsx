@@ -1,61 +1,189 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
-  AlertTriangle,
+  ArrowLeft,
+  ClipboardList,
   FileBarChart2,
   FileDown,
   Loader2,
   Lock,
   Printer,
   RefreshCw,
+  Search,
+  UserCheck,
 } from "lucide-react";
-import { laporanBulananApi } from "../../posyanduApi";
+import {
+  laporanBulananApi,
+  listKunjunganApi,
+  listSasaranApi,
+} from "../../posyanduApi";
 import type {
+  KunjunganPosyandu,
   LaporanBulananPosyandu,
   PosyanduAuthSession,
+  SasaranPosyandu,
 } from "../../posyanduTypes";
-import { formatTanggalID, NAMA_BULAN, toNumber } from "../../utils/format";
-import { generateLaporanPosyanduPdf } from "../../utils/pdfPosyandu";
+import { formatTanggalID, NAMA_BULAN, normalizeDateInput, toNumber } from "../../utils/format";
+import {
+  generateKartuBantuPdf,
+  generateRekapitulasiKemenkesPdf,
+} from "../../utils/pdfPosyandu";
 import type { GeneratedPdfResult } from "../../utils/pdfLaporan";
 import {
-  extractDaftarRujuk,
+  getAlasanRujuk,
+  getKelompokUsia,
   getPosyanduRoleLabel,
+  getTodayISO,
+  hitungUmur,
+  isItemRujuk,
   POSYANDU_LIST,
 } from "../../utils/posyandu";
+import {
+  classifyIMT5,
+  computeRekapitulasiBulanan,
+  filterKunjungan12Bulan,
+  formatJenisKelaminFull,
+  formatPerilakuYaTidak,
+  formatRiwayatCardText,
+  getAksSummary,
+  getEdukasiText,
+  getLastDayOfMonthISO,
+  getMataInfo,
+  getSkilasSummary,
+  getTelingaInfo,
+  type RekapCounts,
+  type RekapitulasiPosyanduResult,
+} from "../../utils/posyanduLaporan";
+
+type LaporanTab = "kartu_bantu" | "rekap_bulanan";
 
 interface PosyanduLaporanViewProps {
   auth: PosyanduAuthSession;
   onToast: (type: "success" | "error", text: string) => void;
+  initialPosyandu?: number;
+  onBack?: () => void;
 }
 
-export function PosyanduLaporanView({ auth, onToast }: PosyanduLaporanViewProps) {
+function getDefaultPeriod(): { bulan: number; tahun: number } {
+  const today = getTodayISO();
+  const [y, m] = today.split("-").map(Number);
+  return {
+    tahun: Number.isFinite(y) && y > 2000 ? y : new Date().getFullYear(),
+    bulan: Number.isFinite(m) && m >= 1 && m <= 12 ? m : new Date().getMonth() + 1,
+  };
+}
+
+function valDash(v: unknown): string {
+  if (v === null || v === undefined) return "-";
+  const s = String(v).trim();
+  return s || "-";
+}
+
+function RekapTableRow({
+  label,
+  c,
+  bold = false,
+}: {
+  label: string;
+  c: RekapCounts;
+  bold?: boolean;
+}) {
+  const cls = bold ? "bg-[#F0F0F0] font-bold" : "bg-white";
+  const tdNum = "border border-black px-1.5 py-1.5 text-center font-mono text-[11px] tabular-nums";
+  return (
+    <tr className={cls}>
+      <td className="border border-black px-2 py-1.5 text-left text-[11px] whitespace-nowrap">
+        {label}
+      </td>
+      <td className={tdNum}>{c.hadir}</td>
+      <td className={tdNum}>{c.baru}</td>
+      <td className={tdNum}>{c.lama}</td>
+      <td className={tdNum}>{c.imt_sangat_kurus}</td>
+      <td className={tdNum}>{c.imt_kurus}</td>
+      <td className={tdNum}>{c.imt_normal}</td>
+      <td className={tdNum}>{c.imt_gemuk}</td>
+      <td className={tdNum}>{c.imt_obesitas}</td>
+      <td className={tdNum}>{c.lp_berisiko}</td>
+      <td className={tdNum}>{c.lp_tidak_berisiko}</td>
+      <td className={tdNum}>{c.td_normal}</td>
+      <td className={tdNum}>{c.td_tinggi}</td>
+      <td className={tdNum}>{c.gds_normal}</td>
+      <td className={tdNum}>{c.gds_tinggi}</td>
+      <td className={tdNum}>{c.kolesterol_normal}</td>
+      <td className={tdNum}>{c.kolesterol_tinggi}</td>
+      <td className={tdNum}>{c.asam_urat_normal}</td>
+      <td className={tdNum}>{c.asam_urat_tinggi}</td>
+      <td className={tdNum}>{c.puma_rujuk}</td>
+      <td className={tdNum}>{c.gejala_tbc}</td>
+      <td className={tdNum}>{c.skilas_bermasalah}</td>
+      <td className={tdNum}>{c.aks_tidak_mandiri}</td>
+      <td className={tdNum}>{c.gangguan_mata}</td>
+      <td className={tdNum}>{c.gangguan_telinga}</td>
+      <td className={tdNum}>{c.edukasi}</td>
+      <td className={tdNum}>{c.pmt}</td>
+      <td className={tdNum}>{c.dirujuk}</td>
+    </tr>
+  );
+}
+
+export function PosyanduLaporanView({
+  auth,
+  onToast,
+  initialPosyandu,
+  onBack,
+}: PosyanduLaporanViewProps) {
   const posyanduNum =
     auth.posyandu !== null && auth.posyandu !== undefined
       ? Number(auth.posyandu)
       : 0;
   const isKaderLocked =
     Number.isInteger(posyanduNum) && posyanduNum >= 1 && posyanduNum <= 4;
-  const now = new Date();
 
-  const [posyandu, setPosyandu] = useState<number>(() =>
-    isKaderLocked ? posyanduNum : 0
-  );
-  const [bulan, setBulan] = useState<number>(now.getMonth() + 1);
-  const [tahun, setTahun] = useState<number>(now.getFullYear());
+  const defaultPeriod = useMemo(() => getDefaultPeriod(), []);
+  const todayISO = useMemo(() => getTodayISO(), []);
 
-  const [laporan, setLaporan] = useState<LaporanBulananPosyandu | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<LaporanTab>("rekap_bulanan");
+  const [posyandu, setPosyandu] = useState<number>(() => {
+    if (isKaderLocked) return posyanduNum;
+    if (
+      initialPosyandu !== undefined &&
+      initialPosyandu >= 1 &&
+      initialPosyandu <= 4
+    ) {
+      return initialPosyandu;
+    }
+    return 1;
+  });
+  const [bulan, setBulan] = useState<number>(defaultPeriod.bulan);
+  const [tahun, setTahun] = useState<number>(defaultPeriod.tahun);
+
+  // State A: Kartu Bantu Per Orang
+  const [sasaranList, setSasaranList] = useState<SasaranPosyandu[]>([]);
+  const [loadingSasaran, setLoadingSasaran] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterKluster, setFilterKluster] = useState<"semua" | "Dewasa" | "Lansia">("semua");
+  const [selectedSasaranId, setSelectedSasaranId] = useState<string>("");
+  const [kunjunganSasaran, setKunjunganSasaran] = useState<KunjunganPosyandu[]>([]);
+  const [loadingKunjunganSasaran, setLoadingKunjunganSasaran] = useState(false);
+
+  // State B: Rekapitulasi Bulanan
+  const [rekapList, setRekapList] = useState<RekapitulasiPosyanduResult[]>([]);
+  const [loadingRekap, setLoadingRekap] = useState(false);
+
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfReady, setPdfReady] = useState<GeneratedPdfResult | null>(null);
 
+  const sasaranReqSeqRef = useRef(0);
+  const riwayatReqSeqRef = useRef(0);
+  const rekapReqSeqRef = useRef(0);
+
   const yearOptions = useMemo(() => {
-    const y = new Date().getFullYear();
+    const y = defaultPeriod.tahun;
     return Array.from(new Set([2025, 2026, 2027, 2028, y, tahun])).sort(
       (a, b) => a - b
     );
-  }, [tahun]);
+  }, [defaultPeriod.tahun, tahun]);
 
   useEffect(() => {
     return () => {
@@ -63,94 +191,365 @@ export function PosyanduLaporanView({ auth, onToast }: PosyanduLaporanViewProps)
     };
   }, [pdfReady]);
 
-  const loadLaporan = useCallback(async () => {
-    setLoading(true);
+  const loadSasaran = useCallback(async () => {
+    const seq = ++sasaranReqSeqRef.current;
+    setLoadingSasaran(true);
     setErrorMsg(null);
-    setPdfReady(null);
     try {
-      const data = await laporanBulananApi(auth, posyandu, bulan, tahun);
-      setLaporan(data || {});
+      let merged: SasaranPosyandu[] = [];
+      if (posyandu === 0) {
+        const results = await Promise.allSettled(
+          POSYANDU_LIST.map((num) => listSasaranApi(auth, num))
+        );
+        results.forEach((res, idx) => {
+          if (res.status === "fulfilled") {
+            const posNum = POSYANDU_LIST[idx];
+            merged.push(
+              ...res.value.map((s) => ({
+                ...s,
+                posyandu: s.posyandu || posNum,
+              }))
+            );
+          }
+        });
+      } else {
+        const list = await listSasaranApi(auth, posyandu);
+        merged = list.map((s) => ({
+          ...s,
+          posyandu: s.posyandu || posyandu,
+        }));
+      }
+      if (seq !== sasaranReqSeqRef.current) return;
+      merged.sort((a, b) =>
+        String(a.nama || "").localeCompare(String(b.nama || ""), "id", {
+          sensitivity: "base",
+        })
+      );
+      setSasaranList(merged);
+      setSelectedSasaranId((prev) =>
+        prev && merged.some((s) => String(s.id_sasaran) === prev) ? prev : ""
+      );
     } catch (err) {
+      if (seq !== sasaranReqSeqRef.current) return;
       const msg =
-        err instanceof Error ? err.message : "Gagal memuat laporan bulanan.";
+        err instanceof Error ? err.message : "Gagal memuat daftar sasaran.";
       setErrorMsg(msg);
       onToast("error", msg);
     } finally {
-      setLoading(false);
+      if (seq === sasaranReqSeqRef.current) setLoadingSasaran(false);
+    }
+  }, [auth, posyandu, onToast]);
+
+  const loadKunjunganBySasaran = useCallback(
+    async (idSasaran: string) => {
+      const seq = ++riwayatReqSeqRef.current;
+      if (!idSasaran) {
+        setKunjunganSasaran([]);
+        return;
+      }
+      setLoadingKunjunganSasaran(true);
+      setErrorMsg(null);
+      try {
+        const rows = await listKunjunganApi(auth, { id_sasaran: idSasaran });
+        if (seq !== riwayatReqSeqRef.current) return;
+        setKunjunganSasaran(rows);
+      } catch (err) {
+        if (seq !== riwayatReqSeqRef.current) return;
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Gagal memuat riwayat kunjungan sasaran.";
+        setErrorMsg(msg);
+        onToast("error", msg);
+        setKunjunganSasaran([]);
+      } finally {
+        if (seq === riwayatReqSeqRef.current) setLoadingKunjunganSasaran(false);
+      }
+    },
+    [auth, onToast]
+  );
+
+  const loadRekapBulanan = useCallback(async () => {
+    const seq = ++rekapReqSeqRef.current;
+    setLoadingRekap(true);
+    setErrorMsg(null);
+    setPdfReady(null);
+    try {
+      const targetPosList = posyandu === 0 ? [...POSYANDU_LIST] : [posyandu];
+      const computed: RekapitulasiPosyanduResult[] = [];
+      let anyError: string | null = null;
+
+      const perPosResults = await Promise.all(
+        targetPosList.map(async (posNum) => {
+          const [lapRes, kunRes, sasRes] = await Promise.allSettled([
+            laporanBulananApi(auth, posNum, bulan, tahun),
+            listKunjunganApi(auth, { posyandu: posNum, bulan, tahun }),
+            listSasaranApi(auth, posNum),
+          ]);
+
+          let backendLaporan: LaporanBulananPosyandu | null = null;
+          if (lapRes.status === "fulfilled") {
+            backendLaporan = lapRes.value || null;
+          } else {
+            anyError =
+              lapRes.reason instanceof Error
+                ? lapRes.reason.message
+                : "Sebagian data laporan_bulanan tidak dapat dimuat.";
+          }
+
+          let kunjunganList: KunjunganPosyandu[] = [];
+          if (kunRes.status === "fulfilled") {
+            kunjunganList = kunRes.value;
+          } else if (backendLaporan === null && !anyError) {
+            anyError =
+              kunRes.reason instanceof Error
+                ? kunRes.reason.message
+                : "Data list_kunjungan bulan ini tidak dapat dimuat.";
+          }
+
+          const sasaran = sasRes.status === "fulfilled" ? sasRes.value : [];
+
+          return computeRekapitulasiBulanan({
+            posyandu: posNum,
+            bulan,
+            tahun,
+            kunjunganList,
+            sasaranList: sasaran,
+            backendLaporan,
+          });
+        })
+      );
+
+      if (seq !== rekapReqSeqRef.current) return;
+      computed.push(...perPosResults);
+      setRekapList(computed);
+      if (anyError && computed.every((c) => c.source === "empty")) {
+        setErrorMsg(anyError);
+        onToast("error", anyError);
+      }
+    } catch (err) {
+      if (seq !== rekapReqSeqRef.current) return;
+      const msg =
+        err instanceof Error ? err.message : "Gagal memuat rekapitulasi bulanan.";
+      setErrorMsg(msg);
+      onToast("error", msg);
+    } finally {
+      if (seq === rekapReqSeqRef.current) setLoadingRekap(false);
     }
   }, [auth, posyandu, bulan, tahun, onToast]);
 
   useEffect(() => {
-    loadLaporan();
-  }, [loadLaporan]);
+    setPdfReady(null);
+    if (activeTab === "kartu_bantu") {
+      void loadSasaran();
+    } else {
+      void loadRekapBulanan();
+    }
+  }, [activeTab, loadSasaran, loadRekapBulanan]);
 
-  const daftarRujuk = useMemo(() => extractDaftarRujuk(laporan), [laporan]);
-  const posLabel =
-    posyandu === 0 ? "Semua Posyandu (1–4)" : `Posyandu ${posyandu}`;
+  useEffect(() => {
+    if (activeTab === "kartu_bantu") {
+      setPdfReady(null);
+      void loadKunjunganBySasaran(selectedSasaranId);
+    }
+  }, [activeTab, selectedSasaranId, loadKunjunganBySasaran]);
+
+  const selectedSasaran = useMemo(
+    () =>
+      sasaranList.find((s) => String(s.id_sasaran) === selectedSasaranId) ||
+      null,
+    [sasaranList, selectedSasaranId]
+  );
+
+  const filteredSasaranList = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return sasaranList.filter((s) => {
+      const umur = hitungUmur(s.tanggal_lahir, todayISO);
+      const klp = getKelompokUsia(umur) || String(s.kelompok || "");
+      if (
+        filterKluster !== "semua" &&
+        klp.toLowerCase() !== filterKluster.toLowerCase()
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        String(s.nama || "").toLowerCase().includes(q) ||
+        String(s.nik || "").toLowerCase().includes(q) ||
+        String(s.alamat || "").toLowerCase().includes(q)
+      );
+    });
+  }, [sasaranList, searchQuery, filterKluster, todayISO]);
+
+  const endDate12Bulan = useMemo(
+    () => getLastDayOfMonthISO(bulan, tahun),
+    [bulan, tahun]
+  );
+
+  const kunjungan12Bulan = useMemo(
+    () => filterKunjungan12Bulan(kunjunganSasaran, endDate12Bulan),
+    [kunjunganSasaran, endDate12Bulan]
+  );
+
+  const selectedSasaranUmur = selectedSasaran
+    ? hitungUmur(selectedSasaran.tanggal_lahir, todayISO)
+    : null;
+  const selectedSasaranKelompok = selectedSasaran
+    ? getKelompokUsia(selectedSasaranUmur) ||
+      String(selectedSasaran.kelompok || "Dewasa")
+    : "";
+  const isSelectedLansia =
+    selectedSasaranKelompok.toLowerCase() === "lansia";
+  const showSkilasAksCols =
+    isSelectedLansia ||
+    kunjungan12Bulan.some(
+      (k) => getSkilasSummary(k).hasData || getAksSummary(k).hasData
+    );
+
+  const selectedSasaranPosLabel = selectedSasaran?.posyandu
+    ? `Posyandu ILP ${selectedSasaran.posyandu} Plosokerep`
+    : posyandu > 0
+      ? `Posyandu ILP ${posyandu} Plosokerep`
+      : "Posyandu ILP Plosokerep";
+
   const periodeLabel = `${NAMA_BULAN[bulan - 1] ?? bulan} ${tahun}`;
+  const isBusy =
+    activeTab === "kartu_bantu"
+      ? loadingSasaran || loadingKunjunganSasaran
+      : loadingRekap;
+
+  const canExport =
+    activeTab === "kartu_bantu"
+      ? Boolean(selectedSasaran) && !loadingKunjunganSasaran
+      : rekapList.length > 0 && !loadingRekap;
+
+  const handleRefresh = () => {
+    setPdfReady(null);
+    if (activeTab === "kartu_bantu") {
+      void loadSasaran();
+      if (selectedSasaranId) void loadKunjunganBySasaran(selectedSasaranId);
+    } else {
+      void loadRekapBulanan();
+    }
+  };
 
   const handleDownloadPdf = () => {
-    if (!laporan) return;
+    if (!canExport) return;
     setPdfBusy(true);
     try {
       if (pdfReady?.url) URL.revokeObjectURL(pdfReady.url);
-      const res = generateLaporanPosyanduPdf(laporan, posyandu, bulan, tahun);
+      const res =
+        activeTab === "kartu_bantu" && selectedSasaran
+          ? generateKartuBantuPdf(
+              selectedSasaran,
+              kunjungan12Bulan,
+              selectedSasaranPosLabel,
+              bulan,
+              tahun
+            )
+          : generateRekapitulasiKemenkesPdf(rekapList, bulan, tahun);
       setPdfReady(res);
       onToast("success", `PDF ${res.filename} berhasil dibuat.`);
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : "Gagal membuat file PDF.";
+        err instanceof Error ? err.message : "Gagal membuat file PDF A4.";
       onToast("error", msg);
     } finally {
       setPdfBusy(false);
     }
   };
 
-  const kpiItems = laporan
-    ? [
-        { label: "Total Hadir", value: toNumber(laporan.total_hadir), tone: "teal" },
-        { label: "Dewasa (18–59)", value: toNumber(laporan.dewasa), tone: "neutral" },
-        { label: "Lansia (≥60)", value: toNumber(laporan.lansia), tone: "amber" },
-        { label: "TD Tinggi", value: toNumber(laporan.td_tinggi), tone: "red" },
-        { label: "GDS Tinggi", value: toNumber(laporan.gds_tinggi), tone: "red" },
-        { label: "Obesitas", value: toNumber(laporan.obesitas), tone: "red" },
-        { label: "Gemuk", value: toNumber(laporan.gemuk), tone: "amber" },
-        { label: "Kurus", value: toNumber(laporan.kurus), tone: "amber" },
-        {
-          label: "LP Berisiko",
-          value: toNumber(laporan.lingkar_perut_berisiko),
-          tone: "amber",
-        },
-        { label: "PUMA Rujuk", value: toNumber(laporan.puma_rujuk), tone: "red" },
-        { label: "Suspek TBC", value: toNumber(laporan.suspek_tbc), tone: "red" },
-        { label: "SKILAS Rujuk", value: toNumber(laporan.skilas_rujuk), tone: "red" },
-        {
-          label: "AKS Tdk Mandiri",
-          value: toNumber(laporan.aks_tidak_mandiri),
-          tone: "amber",
-        },
-        { label: "Total Dirujuk", value: toNumber(laporan.total_dirujuk), tone: "pink" },
-      ]
-    : [];
+  const temuanLansiaRows = useMemo(
+    () =>
+      kunjungan12Bulan
+        .map((k) => {
+          const sk = getSkilasSummary(k);
+          const ak = getAksSummary(k);
+          if (!sk.hasData && !ak.hasData) return null;
+          return {
+            key: String(k.id_kunjungan || k.tanggal),
+            tanggal: formatTanggalID(k.tanggal),
+            skilas: sk.hasData
+              ? `${sk.label}${sk.temuan.length > 0 ? ` — ${sk.temuan.join("; ")}` : ""}`
+              : "-",
+            aks: ak.hasData ? ak.label : "-",
+          };
+        })
+        .filter(
+          (r): r is { key: string; tanggal: string; skilas: string; aks: string } =>
+            r !== null
+        ),
+    [kunjungan12Bulan]
+  );
 
   return (
     <div className="box-border w-full max-w-full min-w-0 space-y-4 overflow-x-clip lg:overflow-x-visible">
-      {/* Header kontrol (disembunyikan saat cetak) */}
+      {/* Header & kontrol (disembunyikan saat cetak) */}
       <section className="box-border w-full max-w-full rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-5 print:hidden">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E6F5F1] text-[#0D7A6E]">
-            <FileBarChart2 className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <h1 className="text-lg font-extrabold tracking-tight text-[#12332D] sm:text-2xl">
-              Laporan Posyandu ILP
-            </h1>
-            <p className="text-xs text-[#546B66]">
-              {auth.nama} · {getPosyanduRoleLabel(auth.role)} · Dewasa &amp; Lansia
-            </p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#E6F5F1] text-[#0D7A6E]">
+              <FileBarChart2 className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-lg font-extrabold tracking-tight text-[#12332D] sm:text-2xl">
+                Laporan Posyandu ILP
+              </h1>
+              <p className="text-xs text-[#546B66]">
+                {auth.nama} · {getPosyanduRoleLabel(auth.role)} · Klaster Dewasa &amp; Lansia (Format Kemenkes)
+              </p>
+            </div>
           </div>
+
+          {onBack ? (
+            <button
+              type="button"
+              onClick={onBack}
+              className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3 text-xs font-bold text-[#12332D] hover:bg-[#F5F1E8] sm:text-sm"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0" />
+              <span>Kembali ke Antrian</span>
+            </button>
+          ) : null}
         </div>
 
+        {/* Pilihan jenis laporan */}
+        <div
+          role="tablist"
+          aria-label="Jenis laporan Posyandu ILP"
+          className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "rekap_bulanan"}
+            onClick={() => setActiveTab("rekap_bulanan")}
+            className={`flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-colors sm:text-sm ${
+              activeTab === "rekap_bulanan"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
+            }`}
+          >
+            <ClipboardList className="h-4 w-4 shrink-0" />
+            <span>Rekapitulasi Bulanan Kemenkes</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "kartu_bantu"}
+            onClick={() => setActiveTab("kartu_bantu")}
+            className={`flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-colors sm:text-sm ${
+              activeTab === "kartu_bantu"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
+            }`}
+          >
+            <UserCheck className="h-4 w-4 shrink-0" />
+            <span>Kartu Bantu Per Orang</span>
+          </button>
+        </div>
+
+        {/* Filter Posyandu, Bulan, Tahun */}
         <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
           <div className="min-w-0">
             <label className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-[#3D5550]">
@@ -163,7 +562,9 @@ export function PosyanduLaporanView({ auth, onToast }: PosyanduLaporanViewProps)
               onChange={(e) => setPosyandu(Number(e.target.value))}
               className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3 text-sm font-semibold text-[#12332D] disabled:bg-[#F3EFE6] disabled:text-[#546B66]"
             >
-              {!isKaderLocked ? <option value={0}>Semua Posyandu (1–4)</option> : null}
+              {!isKaderLocked ? (
+                <option value={0}>Semua Posyandu (1–4)</option>
+              ) : null}
               {POSYANDU_LIST.map((num) => (
                 <option key={num} value={num}>
                   Posyandu ILP {num} Plosokerep
@@ -208,21 +609,22 @@ export function PosyanduLaporanView({ auth, onToast }: PosyanduLaporanViewProps)
           </div>
         </div>
 
+        {/* Tombol Muat / Cetak / PDF A4 */}
         <div className="mt-3 grid grid-cols-3 gap-2">
           <button
             type="button"
-            onClick={loadLaporan}
-            disabled={loading}
+            onClick={handleRefresh}
+            disabled={isBusy}
             className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-[#CBE5DF] bg-[#F2FBF8] px-2 text-xs font-bold text-[#0D6B5F] hover:bg-[#E6F5F1] disabled:opacity-60 sm:text-sm"
           >
-            <RefreshCw className={`h-4 w-4 shrink-0 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-4 w-4 shrink-0 ${isBusy ? "animate-spin" : ""}`} />
             <span>Muat</span>
           </button>
 
           <button
             type="button"
             onClick={() => window.print()}
-            disabled={!laporan || loading}
+            disabled={!canExport}
             className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-white px-2 text-xs font-bold text-[#12332D] hover:bg-[#F5F1E8] disabled:opacity-60 sm:text-sm"
           >
             <Printer className="h-4 w-4 shrink-0" />
@@ -232,15 +634,15 @@ export function PosyanduLaporanView({ auth, onToast }: PosyanduLaporanViewProps)
           <button
             type="button"
             onClick={handleDownloadPdf}
-            disabled={!laporan || loading || pdfBusy}
+            disabled={!canExport || pdfBusy}
             className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[#0F766E] px-2 text-xs font-bold text-white hover:bg-[#0B5D56] disabled:opacity-60 sm:text-sm"
           >
             {pdfBusy ? (
-              <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
             ) : (
               <FileDown className="h-4 w-4 shrink-0" />
             )}
-            <span>PDF</span>
+            <span>PDF A4</span>
           </button>
         </div>
 
@@ -268,157 +670,639 @@ export function PosyanduLaporanView({ auth, onToast }: PosyanduLaporanViewProps)
         </div>
       ) : null}
 
-      {/* Lembar Laporan (tampil di layar & versi cetak A4) */}
-      {loading ? (
-        <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E5DDD0] bg-white py-12 text-sm text-[#546B66] print:hidden">
-          <Loader2 className="h-5 w-5 animate-spin text-[#0F766E]" />
-          <span>Memuat laporan bulanan...</span>
-        </div>
-      ) : laporan ? (
-        <div className="space-y-4 print:space-y-3">
-          {/* Kop cetak */}
-          <div className="hidden overflow-hidden rounded-xl border border-[#0D7A6E] print:block">
-            <div className="flex items-center justify-between bg-[#0D7A6E] px-4 py-3 text-white">
-              <div>
-                <h2 className="text-base font-extrabold">
-                  LAPORAN BULANAN POSYANDU ILP
-                </h2>
-                <p className="text-xs">
-                  {posLabel} · Periode: {periodeLabel}
-                </p>
+      {/* ======================= A. KARTU BANTU PER ORANG ======================= */}
+      {activeTab === "kartu_bantu" ? (
+        <div className="space-y-4">
+          {/* Pemilih Sasaran (disembunyikan saat cetak) */}
+          <section className="rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-4 print:hidden">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+              <div className="relative sm:col-span-5">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#6D827D]" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari nama, NIK, atau alamat sasaran..."
+                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] pr-3 pl-9 text-sm text-[#12332D] focus:border-[#0F766E] focus:bg-white focus:outline-none"
+                />
               </div>
-              <div className="text-right text-xs">
-                <p className="font-bold">Dewasa &amp; Lansia</p>
-                <p>Pustu Plosokerep</p>
-              </div>
-            </div>
-            <div className="flex items-center justify-between bg-[#FCE8EF] px-4 py-1 text-[11px] text-[#8C264C]">
-              <span>Puskesmas Pembantu Plosokerep</span>
-              <span>Tanggal cetak: {formatTanggalID(new Date().toISOString().slice(0, 10))}</span>
-            </div>
-          </div>
 
-          {/* Grid KPI */}
-          <section className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 print:grid-cols-4">
-            {kpiItems.map((k) => (
-              <div
-                key={k.label}
-                className={`rounded-2xl border p-3 ${
-                  k.tone === "pink"
-                    ? "border-[#F2C9D8] bg-[#FCE8EF] text-[#9A2F58]"
-                    : k.tone === "teal"
-                      ? "border-[#CBE5DF] bg-[#F2FBF8] text-[#0A6258]"
-                      : k.tone === "red"
-                        ? "border-[#F5C2C7] bg-[#FFF8F8] text-[#9E1C2B]"
-                        : k.tone === "amber"
-                          ? "border-[#F3D892] bg-[#FEF9EC] text-[#9A6200]"
-                          : "border-[#E5DDD0] bg-white text-[#12332D]"
-                }`}
-              >
-                <p className="text-[11px] font-semibold opacity-85">{k.label}</p>
-                <p className="mt-1 font-mono text-xl font-extrabold leading-none">
-                  {k.value}
-                </p>
+              <div className="sm:col-span-3">
+                <select
+                  value={filterKluster}
+                  onChange={(e) =>
+                    setFilterKluster(
+                      e.target.value as "semua" | "Dewasa" | "Lansia"
+                    )
+                  }
+                  aria-label="Filter klaster usia"
+                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3 text-sm font-semibold text-[#12332D]"
+                >
+                  <option value="semua">Semua (Dewasa &amp; Lansia)</option>
+                  <option value="Dewasa">Dewasa (18–59 th)</option>
+                  <option value="Lansia">Lansia (≥60 th)</option>
+                </select>
               </div>
-            ))}
+
+              <div className="sm:col-span-4">
+                <select
+                  value={selectedSasaranId}
+                  onChange={(e) => setSelectedSasaranId(e.target.value)}
+                  disabled={loadingSasaran}
+                  aria-label="Pilih sasaran untuk Kartu Bantu"
+                  className="box-border h-11 w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3 text-sm font-semibold text-[#12332D]"
+                >
+                  <option value="">
+                    {loadingSasaran
+                      ? "Memuat daftar sasaran..."
+                      : `-- Pilih sasaran (${filteredSasaranList.length}) --`}
+                  </option>
+                  {filteredSasaranList.map((s) => {
+                    const u = hitungUmur(s.tanggal_lahir, todayISO);
+                    const k = getKelompokUsia(u) || String(s.kelompok || "");
+                    return (
+                      <option key={String(s.id_sasaran)} value={String(s.id_sasaran)}>
+                        {s.nama} ({u !== null ? `${u} th` : "-"}
+                        {k ? ` · ${k}` : ""}
+                        {posyandu === 0 && s.posyandu ? ` · Pos ${s.posyandu}` : ""})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
           </section>
 
-          {/* Daftar Sasaran Dirujuk */}
-          <section className="rounded-2xl border border-[#E5DDD0] bg-white p-3.5 sm:p-4">
-            <div className="mb-3 flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-[#B4233D]" />
-              <h2 className="text-sm font-bold text-[#12332D] sm:text-base">
-                Daftar Nama Dirujuk ({daftarRujuk.length})
-              </h2>
+          {!selectedSasaran ? (
+            <div className="rounded-2xl border border-[#E5DDD0] bg-white px-4 py-10 text-center text-sm text-[#546B66] print:hidden">
+              {loadingSasaran ? (
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#0F766E]" />
+                  Memuat daftar sasaran...
+                </span>
+              ) : (
+                "Pilih nama sasaran di atas untuk menampilkan Kartu Bantu Pemeriksaan siap cetak."
+              )}
             </div>
+          ) : loadingKunjunganSasaran ? (
+            <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E5DDD0] bg-white py-10 text-sm text-[#546B66] print:hidden">
+              <Loader2 className="h-5 w-5 animate-spin text-[#0F766E]" />
+              <span>Memuat riwayat kunjungan 12 bulan terakhir...</span>
+            </div>
+          ) : (
+            <article className="posyandu-print-sheet box-border w-full max-w-full rounded-2xl border border-black bg-white p-3 text-black sm:p-5">
+              {/* Kepala Kartu Hitam Putih */}
+              <header className="border-2 border-black px-3 py-2.5 text-center">
+                <h2 className="text-sm font-extrabold tracking-wide uppercase sm:text-base">
+                  KARTU BANTU PEMERIKSAAN USIA DEWASA DAN LANSIA
+                </h2>
+                <p className="mt-0.5 text-xs font-semibold sm:text-sm">
+                  {selectedSasaranPosLabel} · Kelurahan Plosokerep
+                </p>
+                <p className="text-[11px]">
+                  Puskesmas Pembantu Plosokerep · 12 bulan terakhir s.d. {periodeLabel}
+                </p>
+              </header>
 
-            {daftarRujuk.length === 0 ? (
-              <p className="rounded-xl bg-[#FAF7F2] px-3 py-4 text-center text-xs text-[#546B66]">
-                Tidak ada sasaran yang dirujuk pada periode {periodeLabel}.
-              </p>
-            ) : (
-              <>
-                {/* Mobile cards */}
-                <div className="space-y-2 sm:hidden print:hidden">
-                  {daftarRujuk.map((r, idx) => (
-                    <div
-                      key={`${r.id_sasaran || r.nama}-${idx}`}
-                      className="rounded-xl border border-[#F5C2C7] border-l-4 border-l-[#C62839] bg-[#FFF9F9] p-3 text-xs"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="font-bold text-[#12332D] break-words">
-                          {idx + 1}. {String(r.nama || "-")}
-                        </p>
-                        <span className="shrink-0 text-[10px] text-[#546B66]">
-                          {r.tanggal ? formatTanggalID(String(r.tanggal)) : ""}
+              {/* Identitas & Riwayat (hitam putih rapi) */}
+              <div className="posyandu-print-scroll mt-3 max-w-full overflow-x-auto">
+                <table className="posyandu-bw-table w-full min-w-[640px] border-collapse border border-black text-xs">
+                  <tbody>
+                    <tr>
+                      <th className="w-[15%] border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        Nama Lengkap
+                      </th>
+                      <td className="w-[35%] border border-black px-2 py-1.5 font-bold">
+                        {valDash(selectedSasaran.nama)}
+                      </td>
+                      <th className="w-[15%] border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        NIK
+                      </th>
+                      <td className="w-[35%] border border-black px-2 py-1.5 font-mono">
+                        {valDash(selectedSasaran.nik)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th className="border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        Tgl. Lahir / Umur
+                      </th>
+                      <td className="border border-black px-2 py-1.5">
+                        {selectedSasaran.tanggal_lahir
+                          ? formatTanggalID(selectedSasaran.tanggal_lahir)
+                          : "-"}{" "}
+                        ({selectedSasaranUmur !== null ? `${selectedSasaranUmur} th` : "-"} ·{" "}
+                        {selectedSasaranKelompok})
+                      </td>
+                      <th className="border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        Jenis Kelamin
+                      </th>
+                      <td className="border border-black px-2 py-1.5">
+                        {formatJenisKelaminFull(selectedSasaran.jenis_kelamin)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th className="border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        Alamat / RT-RW
+                      </th>
+                      <td className="border border-black px-2 py-1.5">
+                        {[
+                          selectedSasaran.alamat,
+                          selectedSasaran.rt_rw
+                            ? `RT/RW ${selectedSasaran.rt_rw}`
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(", ") || "-"}
+                      </td>
+                      <th className="border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        No. HP
+                      </th>
+                      <td className="border border-black px-2 py-1.5 font-mono">
+                        {valDash(selectedSasaran.no_hp)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th className="border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        Status Perkawinan
+                      </th>
+                      <td className="border border-black px-2 py-1.5">
+                        {valDash(selectedSasaran.status_perkawinan)}
+                      </td>
+                      <th className="border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        Pekerjaan
+                      </th>
+                      <td className="border border-black px-2 py-1.5">
+                        {valDash(selectedSasaran.pekerjaan)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th className="border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        Riwayat Keluarga
+                      </th>
+                      <td className="border border-black px-2 py-1.5">
+                        {formatRiwayatCardText(selectedSasaran.riwayat_keluarga)}
+                      </td>
+                      <th className="border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        Riwayat Diri Sendiri
+                      </th>
+                      <td className="border border-black px-2 py-1.5">
+                        {formatRiwayatCardText(selectedSasaran.riwayat_diri)}
+                      </td>
+                    </tr>
+                    <tr>
+                      <th className="border border-black bg-[#F0F0F0] px-2 py-1.5 text-left font-bold">
+                        Perilaku Berisiko
+                      </th>
+                      <td colSpan={3} className="border border-black px-2 py-1.5">
+                        <span className="inline-block mr-4">
+                          <strong>Merokok:</strong> {formatPerilakuYaTidak(selectedSasaran.merokok)}
                         </span>
-                      </div>
-                      <p className="mt-0.5 text-[11px] text-[#546B66]">
-                        {r.umur ? `${r.umur} th` : ""}
-                        {r.kelompok ? ` · ${r.kelompok}` : ""}
-                      </p>
-                      <p className="mt-1 font-semibold text-[#9E1C2B] break-words">
-                        Alasan: {String(r.alasan_rujuk || r.alasan || "-")}
-                      </p>
-                    </div>
-                  ))}
+                        <span className="inline-block mr-4">
+                          <strong>Tinggi Gula:</strong> {formatPerilakuYaTidak(selectedSasaran.tinggi_gula)}
+                        </span>
+                        <span className="inline-block mr-4">
+                          <strong>Tinggi Garam:</strong> {formatPerilakuYaTidak(selectedSasaran.tinggi_garam)}
+                        </span>
+                        <span className="inline-block">
+                          <strong>Tinggi Lemak:</strong> {formatPerilakuYaTidak(selectedSasaran.tinggi_lemak)}
+                        </span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Tabel Kunjungan 12 Bulan Terakhir */}
+              <div className="mt-4">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-extrabold uppercase">
+                    Riwayat Kunjungan 12 Bulan Terakhir ({kunjungan12Bulan.length})
+                  </h3>
+                  <span className="text-[11px] text-[#444] sm:hidden print:hidden">
+                    Geser tabel ke samping →
+                  </span>
                 </div>
 
-                {/* Desktop & Print table */}
-                <div className="hidden overflow-x-auto rounded-xl border border-[#E5DDD0] sm:block print:block">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-[#FCE8EF] text-[#8C264C]">
+                <div className="posyandu-print-scroll max-w-full overflow-x-auto border border-black">
+                  <table className="posyandu-bw-table w-full min-w-[1200px] border-collapse text-[11px]">
+                    <thead className="bg-[#EBEBEB]">
                       <tr>
-                        <th className="w-10 px-3 py-2 text-center font-bold">No</th>
-                        <th className="px-3 py-2 font-bold">Nama Sasaran</th>
-                        <th className="px-3 py-2 text-center font-bold">Umur / Kelompok</th>
-                        <th className="px-3 py-2 text-center font-bold">Tanggal</th>
-                        <th className="px-3 py-2 font-bold">Alasan Rujuk</th>
+                        <th className="border border-black px-1.5 py-1.5 text-center font-bold">Tanggal</th>
+                        <th className="border border-black px-1.5 py-1.5 text-center font-bold">Jenis</th>
+                        <th className="border border-black px-1 py-1.5 text-center font-bold">BB<br />(kg)</th>
+                        <th className="border border-black px-1 py-1.5 text-center font-bold">TB<br />(cm)</th>
+                        <th className="border border-black px-1 py-1.5 text-center font-bold">IMT</th>
+                        <th className="border border-black px-1.5 py-1.5 text-center font-bold">Kategori IMT</th>
+                        <th className="border border-black px-1 py-1.5 text-center font-bold">LP<br />(cm)</th>
+                        <th className="border border-black px-1 py-1.5 text-center font-bold">LiLA<br />(cm)</th>
+                        <th className="border border-black px-1.5 py-1.5 text-center font-bold">Tekanan Darah</th>
+                        <th className="border border-black px-1 py-1.5 text-center font-bold">Gula Darah</th>
+                        <th className="border border-black px-1 py-1.5 text-center font-bold">Kol.</th>
+                        <th className="border border-black px-1 py-1.5 text-center font-bold">Asam Urat</th>
+                        <th className="border border-black px-1.5 py-1.5 text-center font-bold">Mata</th>
+                        <th className="border border-black px-1.5 py-1.5 text-center font-bold">Telinga</th>
+                        <th className="border border-black px-1.5 py-1.5 text-left font-bold">Keluhan</th>
+                        <th className="border border-black px-1.5 py-1.5 text-left font-bold">Penilaian</th>
+                        <th className="border border-black px-1.5 py-1.5 text-left font-bold">Edukasi</th>
+                        <th className="border border-black px-1.5 py-1.5 text-left font-bold">Dirujuk / Alasan</th>
+                        <th className="border border-black px-1.5 py-1.5 text-center font-bold">Jadwal Kembali</th>
+                        {showSkilasAksCols ? (
+                          <>
+                            <th className="border border-black px-1.5 py-1.5 text-center font-bold">SKILAS</th>
+                            <th className="border border-black px-1.5 py-1.5 text-center font-bold">AKS</th>
+                          </>
+                        ) : null}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#EFEAE0]">
-                      {daftarRujuk.map((r, idx) => (
-                        <tr key={`${r.id_sasaran || r.nama}-${idx}`}>
-                          <td className="px-3 py-2 text-center">{idx + 1}</td>
-                          <td className="px-3 py-2 font-bold text-[#12332D]">
-                            {String(r.nama || "-")}
-                          </td>
-                          <td className="px-3 py-2 text-center">
-                            {r.umur ?? "-"}
-                            {r.kelompok ? ` (${r.kelompok})` : ""}
-                          </td>
-                          <td className="px-3 py-2 text-center">
-                            {r.tanggal ? formatTanggalID(String(r.tanggal)) : "-"}
-                          </td>
-                          <td className="px-3 py-2 text-[#9E1C2B]">
-                            {String(r.alasan_rujuk || r.alasan || "-")}
+                    <tbody>
+                      {kunjungan12Bulan.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={showSkilasAksCols ? 21 : 19}
+                            className="border border-black px-3 py-5 text-center text-xs"
+                          >
+                            Belum ada kunjungan dalam 12 bulan terakhir s.d. {periodeLabel}.
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        kunjungan12Bulan.map((k, idx) => {
+                          const imt5 = classifyIMT5(k.bb, k.tb, k.imt, k.kategori_imt);
+                          const tdStr =
+                            k.sistol && k.diastol ? `${k.sistol}/${k.diastol}` : "-";
+                          const mata = getMataInfo(k);
+                          const telinga = getTelingaInfo(k);
+                          const rujuk = isItemRujuk(k);
+                          const alasan = getAlasanRujuk(k);
+                          return (
+                            <tr key={`${k.id_kunjungan || k.tanggal}-${idx}`}>
+                              <td className="border border-black px-1.5 py-1.5 text-center whitespace-nowrap">
+                                {formatTanggalID(k.tanggal)}
+                              </td>
+                              <td className="border border-black px-1.5 py-1.5 text-center">
+                                {valDash(k.jenis_kunjungan || "Baru")}
+                              </td>
+                              <td className="border border-black px-1 py-1.5 text-center font-mono">
+                                {valDash(k.bb)}
+                              </td>
+                              <td className="border border-black px-1 py-1.5 text-center font-mono">
+                                {valDash(k.tb)}
+                              </td>
+                              <td className="border border-black px-1 py-1.5 text-center font-mono">
+                                {imt5.value !== null ? imt5.value.toFixed(1) : "-"}
+                              </td>
+                              <td className="border border-black px-1.5 py-1.5 text-center whitespace-nowrap">
+                                {imt5.label}
+                              </td>
+                              <td className="border border-black px-1 py-1.5 text-center font-mono">
+                                {valDash(k.lingkar_perut)}
+                              </td>
+                              <td className="border border-black px-1 py-1.5 text-center font-mono">
+                                {valDash(k.lila)}
+                              </td>
+                              <td className="border border-black px-1.5 py-1.5 text-center font-mono whitespace-nowrap">
+                                {tdStr}
+                              </td>
+                              <td className="border border-black px-1 py-1.5 text-center font-mono">
+                                {valDash(k.gds)}
+                              </td>
+                              <td className="border border-black px-1 py-1.5 text-center font-mono">
+                                {valDash(k.kolesterol)}
+                              </td>
+                              <td className="border border-black px-1 py-1.5 text-center font-mono">
+                                {valDash(k.asam_urat)}
+                              </td>
+                              <td className="border border-black px-1.5 py-1.5 text-center">
+                                {mata.label}
+                              </td>
+                              <td className="border border-black px-1.5 py-1.5 text-center">
+                                {telinga.label}
+                              </td>
+                              <td className="border border-black px-1.5 py-1.5">
+                                {valDash(k.keluhan)}
+                              </td>
+                              <td className="border border-black px-1.5 py-1.5">
+                                {valDash(k.penilaian)}
+                              </td>
+                              <td className="border border-black px-1.5 py-1.5">
+                                {getEdukasiText(k)}
+                              </td>
+                              <td className="border border-black px-1.5 py-1.5">
+                                {rujuk
+                                  ? `Ya${alasan ? `: ${alasan}` : ""}`
+                                  : "Tidak"}
+                              </td>
+                              <td className="border border-black px-1.5 py-1.5 text-center whitespace-nowrap">
+                                {k.jadwal_kembali
+                                  ? formatTanggalID(normalizeDateInput(k.jadwal_kembali))
+                                  : "-"}
+                              </td>
+                              {showSkilasAksCols ? (
+                                <>
+                                  <td className="border border-black px-1.5 py-1.5 text-center">
+                                    {getSkilasSummary(k).label}
+                                  </td>
+                                  <td className="border border-black px-1.5 py-1.5 text-center">
+                                    {getAksSummary(k).label}
+                                  </td>
+                                </>
+                              ) : null}
+                            </tr>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>
-              </>
-            )}
-          </section>
+              </div>
 
-          {/* Tanda tangan (hanya saat cetak) */}
-          <div className="hidden grid-cols-2 gap-8 pt-6 text-center text-xs print:grid">
-            <div>
-              <p className="font-bold text-[#12332D]">Kader Posyandu</p>
-              <div className="mx-auto mt-14 w-48 border-b border-dotted border-[#3D5550]" />
-              <p className="mt-1 text-[11px] text-[#546B66]">( Nama Terang )</p>
-            </div>
-            <div>
-              <p className="text-[11px] text-[#546B66]">
-                Plosokerep, {formatTanggalID(new Date().toISOString().slice(0, 10))}
-              </p>
-              <p className="font-bold text-[#12332D]">Perawat / Bidan Wilayah</p>
-              <div className="mx-auto mt-10 w-48 border-b border-dotted border-[#3D5550]" />
-              <p className="mt-1 text-[11px] text-[#546B66]">( Nama Terang )</p>
-            </div>
-          </div>
+              {/* Rincian SKILAS & AKS khusus Lansia bila ada */}
+              {temuanLansiaRows.length > 0 ? (
+                <div className="mt-4">
+                  <h3 className="mb-1.5 text-xs font-extrabold uppercase">
+                    Rincian Hasil Skrining SKILAS &amp; AKS (Lansia)
+                  </h3>
+                  <div className="posyandu-print-scroll max-w-full overflow-x-auto border border-black">
+                    <table className="posyandu-bw-table w-full min-w-[520px] border-collapse text-xs">
+                      <thead className="bg-[#EBEBEB]">
+                        <tr>
+                          <th className="w-28 border border-black px-2 py-1.5 text-center font-bold">
+                            Tanggal
+                          </th>
+                          <th className="border border-black px-2 py-1.5 text-left font-bold">
+                            Hasil SKILAS
+                          </th>
+                          <th className="w-40 border border-black px-2 py-1.5 text-center font-bold">
+                            Hasil AKS
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {temuanLansiaRows.map((row) => (
+                          <tr key={row.key}>
+                            <td className="border border-black px-2 py-1.5 text-center whitespace-nowrap">
+                              {row.tanggal}
+                            </td>
+                            <td className="border border-black px-2 py-1.5">
+                              {row.skilas}
+                            </td>
+                            <td className="border border-black px-2 py-1.5 text-center">
+                              {row.aks}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : null}
+
+              <footer className="mt-3 text-[10px] text-black">
+                Dicetak dari Sistem Posyandu ILP Pustu Plosokerep · Tanggal cetak:{" "}
+                {formatTanggalID(todayISO)}
+              </footer>
+            </article>
+          )}
         </div>
+      ) : null}
+
+      {/* ======================= B. REKAPITULASI BULANAN ======================= */}
+      {activeTab === "rekap_bulanan" ? (
+        loadingRekap ? (
+          <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E5DDD0] bg-white py-12 text-sm text-[#546B66] print:hidden">
+            <Loader2 className="h-5 w-5 animate-spin text-[#0F766E]" />
+            <span>Menghitung rekapitulasi bulanan...</span>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {rekapList.map((rekap, idx) => {
+              const posLabel = `Posyandu ILP ${rekap.posyandu} Plosokerep`;
+              const b = rekap.backendRingkasan;
+              return (
+                <article
+                  key={rekap.posyandu}
+                  className={`posyandu-print-sheet box-border w-full max-w-full rounded-2xl border border-black bg-white p-3 text-black sm:p-5 ${
+                    idx > 0 ? "posyandu-page-break" : ""
+                  }`}
+                >
+                  {/* Kop Hitam Putih */}
+                  <header className="border-2 border-black px-3 py-2.5 text-center">
+                    <h2 className="text-sm font-extrabold tracking-wide uppercase sm:text-base">
+                      REKAPITULASI BULANAN POSYANDU ILP DEWASA DAN LANSIA
+                    </h2>
+                    <p className="mt-0.5 text-xs font-semibold sm:text-sm">
+                      {posLabel} · Kelurahan Plosokerep · Periode: {periodeLabel}
+                    </p>
+                  </header>
+
+                  {rekap.source === "backend_only" && b ? (
+                    <div className="mt-2.5 border border-black bg-[#F5F5F5] px-3 py-2 text-[11px]">
+                      <strong>Catatan:</strong> Rincian kunjungan per baris belum tersedia dari server untuk bulan ini.
+                      Ringkasan dari <code>laporan_bulanan</code>: Total Hadir{" "}
+                      <strong>{toNumber(b.total_hadir)}</strong>, Dewasa{" "}
+                      <strong>{toNumber(b.dewasa)}</strong>, Lansia{" "}
+                      <strong>{toNumber(b.lansia)}</strong>, TD Tinggi{" "}
+                      <strong>{toNumber(b.td_tinggi)}</strong>, GDS Tinggi{" "}
+                      <strong>{toNumber(b.gds_tinggi)}</strong>, Obesitas{" "}
+                      <strong>{toNumber(b.obesitas)}</strong>, Gemuk{" "}
+                      <strong>{toNumber(b.gemuk)}</strong>, Kurus{" "}
+                      <strong>{toNumber(b.kurus)}</strong>, LP Berisiko{" "}
+                      <strong>{toNumber(b.lingkar_perut_berisiko)}</strong>, PUMA Rujuk{" "}
+                      <strong>{toNumber(b.puma_rujuk)}</strong>, Suspek TBC{" "}
+                      <strong>{toNumber(b.suspek_tbc)}</strong>, SKILAS Rujuk{" "}
+                      <strong>{toNumber(b.skilas_rujuk)}</strong>, AKS Tdk Mandiri{" "}
+                      <strong>{toNumber(b.aks_tidak_mandiri)}</strong>, Dirujuk{" "}
+                      <strong>{toNumber(b.total_dirujuk)}</strong>.
+                    </div>
+                  ) : null}
+
+                  <div className="mt-3 mb-1 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold">
+                      {rekap.source === "kunjungan"
+                        ? `Dihitung dari ${rekap.jumlahKunjunganDihitung} data kunjungan bulan ${periodeLabel}.`
+                        : rekap.source === "empty"
+                          ? `Belum ada data kunjungan tercatat pada ${periodeLabel}.`
+                          : `Menampilkan ringkasan laporan_bulanan ${periodeLabel}.`}
+                    </span>
+                    <span className="text-[11px] text-[#444] sm:hidden print:hidden">
+                      Geser tabel ke samping →
+                    </span>
+                  </div>
+
+                  {/* Tabel Rekapitulasi Kemenkes */}
+                  <div className="posyandu-print-scroll max-w-full overflow-x-auto border border-black">
+                    <table className="posyandu-bw-table w-full min-w-[1160px] border-collapse text-[11px]">
+                      <thead className="bg-[#EBEBEB]">
+                        <tr>
+                          <th
+                            rowSpan={2}
+                            className="border border-black px-2 py-1.5 text-left font-bold align-middle whitespace-nowrap"
+                          >
+                            Klaster / Jenis Kelamin
+                          </th>
+                          <th colSpan={3} className="border border-black px-1 py-1 text-center font-bold">
+                            Sasaran
+                          </th>
+                          <th colSpan={5} className="border border-black px-1 py-1 text-center font-bold">
+                            IMT
+                          </th>
+                          <th colSpan={2} className="border border-black px-1 py-1 text-center font-bold">
+                            Lingkar Perut
+                          </th>
+                          <th colSpan={2} className="border border-black px-1 py-1 text-center font-bold">
+                            TD
+                          </th>
+                          <th colSpan={2} className="border border-black px-1 py-1 text-center font-bold">
+                            Gula Darah
+                          </th>
+                          <th colSpan={2} className="border border-black px-1 py-1 text-center font-bold">
+                            Kolesterol
+                          </th>
+                          <th colSpan={2} className="border border-black px-1 py-1 text-center font-bold">
+                            Asam Urat
+                          </th>
+                          <th colSpan={6} className="border border-black px-1 py-1 text-center font-bold">
+                            Skrining
+                          </th>
+                          <th colSpan={3} className="border border-black px-1 py-1 text-center font-bold">
+                            Layanan
+                          </th>
+                        </tr>
+                        <tr>
+                          <th className="border border-black px-1 py-1 text-center font-bold">Hadir</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold">Baru</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold">Lama</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Sangat Kurus">SK</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Kurus">K</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Normal">N</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Gemuk">G</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Obesitas">Ob</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Berisiko">Ber</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Tidak Berisiko">Tdk</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Normal">N</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Tinggi">T</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Normal">N</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Tinggi">T</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Normal">N</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Tinggi">T</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Normal">N</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Tinggi">T</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold">PUMA</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold">TBC</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="SKILAS Bermasalah">SKLS</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="AKS Tidak Mandiri">AKS</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Gangguan Mata">Mata</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Gangguan Telinga">Tlga</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Mendapat Edukasi">Edu</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Mendapat PMT">PMT</th>
+                          <th className="border border-black px-1 py-1 text-center font-bold" title="Dirujuk">Rjk</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <RekapTableRow label="Dewasa · Laki-laki" c={rekap.dewasaL} />
+                        <RekapTableRow label="Dewasa · Perempuan" c={rekap.dewasaP} />
+                        <RekapTableRow label="Subtotal Dewasa" c={rekap.dewasaSubtotal} bold />
+                        <RekapTableRow label="Lansia · Laki-laki" c={rekap.lansiaL} />
+                        <RekapTableRow label="Lansia · Perempuan" c={rekap.lansiaP} />
+                        <RekapTableRow label="Subtotal Lansia" c={rekap.lansiaSubtotal} bold />
+                        <RekapTableRow label="TOTAL (Dewasa + Lansia)" c={rekap.total} bold />
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <p className="mt-1.5 text-[10px] leading-snug text-black">
+                    <strong>Keterangan singkatan:</strong> SK=Sangat Kurus (&lt;17), K=Kurus (17–18,4), N=Normal, G=Gemuk (23–24,9), Ob=Obesitas (≥25), LP Ber/Tdk=Lingkar Perut Berisiko (&gt;90 L / &gt;80 P) / Tidak, T=Tinggi, PUMA=PUMA Rujuk (&gt;6), TBC=Gejala TBC (≥2), SKLS=SKILAS Bermasalah (≥1), AKS=AKS Tidak Mandiri (&lt;20), Mata=Gangguan Mata, Tlga=Gangguan Telinga, Edu=Mendapat Edukasi, PMT=Mendapat PMT, Rjk=Dirujuk.
+                  </p>
+
+                  {/* Daftar Nama Dirujuk */}
+                  <div className="mt-4">
+                    <h3 className="mb-1.5 text-xs font-extrabold uppercase">
+                      Daftar Nama Sasaran Dirujuk ({rekap.daftarRujuk.length})
+                    </h3>
+                    <div className="posyandu-print-scroll max-w-full overflow-x-auto border border-black">
+                      <table className="posyandu-bw-table w-full min-w-[560px] border-collapse text-xs">
+                        <thead className="bg-[#EBEBEB]">
+                          <tr>
+                            <th className="w-10 border border-black px-2 py-1.5 text-center font-bold">
+                              No
+                            </th>
+                            <th className="border border-black px-2 py-1.5 text-left font-bold">
+                              Nama Sasaran
+                            </th>
+                            <th className="border border-black px-2 py-1.5 text-center font-bold">
+                              NIK
+                            </th>
+                            <th className="border border-black px-2 py-1.5 text-center font-bold">
+                              Umur / JK / Klaster
+                            </th>
+                            <th className="border border-black px-2 py-1.5 text-center font-bold">
+                              Tanggal
+                            </th>
+                            <th className="border border-black px-2 py-1.5 text-left font-bold">
+                              Alasan Rujuk
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rekap.daftarRujuk.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={6}
+                                className="border border-black px-3 py-4 text-center text-xs"
+                              >
+                                Tidak ada sasaran yang dirujuk pada {periodeLabel}.
+                              </td>
+                            </tr>
+                          ) : (
+                            rekap.daftarRujuk.map((r, rIdx) => (
+                              <tr key={`${r.id_sasaran || r.nama}-${rIdx}`}>
+                                <td className="border border-black px-2 py-1.5 text-center">
+                                  {rIdx + 1}
+                                </td>
+                                <td className="border border-black px-2 py-1.5 font-semibold">
+                                  {valDash(r.nama)}
+                                </td>
+                                <td className="border border-black px-2 py-1.5 text-center font-mono">
+                                  {valDash(r.nik)}
+                                </td>
+                                <td className="border border-black px-2 py-1.5 text-center whitespace-nowrap">
+                                  {r.umur ?? "-"} th / {valDash(r.jenis_kelamin)} /{" "}
+                                  {valDash(r.kelompok)}
+                                </td>
+                                <td className="border border-black px-2 py-1.5 text-center whitespace-nowrap">
+                                  {r.tanggal ? formatTanggalID(String(r.tanggal)) : "-"}
+                                </td>
+                                <td className="border border-black px-2 py-1.5">
+                                  {valDash(r.alasan_rujuk || r.alasan)}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Blok tanda tangan (tampil saat cetak) */}
+                  <div className="posyandu-sig-block mt-6 hidden grid-cols-2 gap-8 text-center text-xs print:grid">
+                    <div>
+                      <p className="font-bold">Kader Posyandu</p>
+                      <div className="mx-auto mt-14 w-48 border-b border-dotted border-black" />
+                      <p className="mt-1 text-[11px]">( Nama Terang )</p>
+                    </div>
+                    <div>
+                      <p className="text-[11px]">
+                        Plosokerep, {formatTanggalID(todayISO)}
+                      </p>
+                      <p className="font-bold">Perawat / Bidan Wilayah</p>
+                      <div className="mx-auto mt-10 w-48 border-b border-dotted border-black" />
+                      <p className="mt-1 text-[11px]">( Nama Terang )</p>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )
       ) : null}
     </div>
   );
