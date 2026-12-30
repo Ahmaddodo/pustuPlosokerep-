@@ -7,6 +7,7 @@ import type {
   PosyanduAuthSession,
   PosyanduLoginResponseData,
   SasaranPosyandu,
+  SasaranRiilRow,
 } from "./posyanduTypes";
 
 async function callPosyanduApi<T>(
@@ -328,5 +329,40 @@ export function laporanBulananApi(
     auth.username,
     auth.password,
     { posyandu, bulan, tahun }
+  );
+}
+
+export async function listSasaranRiilApi(
+  auth: PosyanduAuthSession,
+  posyandu?: number
+): Promise<SasaranRiilRow[]> {
+  const payload: Record<string, unknown> = {};
+  if (posyandu && posyandu >= 1 && posyandu <= 4) {
+    payload.posyandu = posyandu;
+  }
+  const data = await callPosyanduApi<
+    SasaranRiilRow[] | { items?: SasaranRiilRow[]; rows?: SasaranRiilRow[]; sasaran_riil?: SasaranRiilRow[] }
+  >("list_sasaran_riil", auth.username, auth.password, payload);
+
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.sasaran_riil)) return data.sasaran_riil;
+  if (data && Array.isArray(data.items)) return data.items;
+  if (data && Array.isArray(data.rows)) return data.rows;
+  return [];
+}
+
+export function simpanSasaranRiilApi(
+  auth: PosyanduAuthSession,
+  rows: SasaranRiilRow[],
+  keterangan?: string
+): Promise<{ rows?: SasaranRiilRow[]; sasaran_riil?: SasaranRiilRow[]; updated?: number }> {
+  return callPosyanduApi(
+    "simpan_sasaran_riil",
+    auth.username,
+    auth.password,
+    {
+      sasaran_riil: rows,
+      ...(keterangan ? { keterangan } : {}),
+    }
   );
 }

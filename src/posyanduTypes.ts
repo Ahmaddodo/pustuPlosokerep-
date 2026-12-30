@@ -56,7 +56,25 @@ export interface SasaranPosyandu {
   kelompok?: "Dewasa" | "Lansia" | string;
   tb_terakhir?: number | string;
   sudah_daftar_hari_ini?: boolean;
+  posyandu_sasaran?: number | string;
+  perlu_diperiksa?: boolean | YaTidak | string;
+  dibuat_pada?: string;
+  tanggal_status?: string;
+  status?: string;
+  status_aktif?: string | boolean;
   [key: string]: unknown;
+}
+
+export type KelompokUmurRiil = "19-44" | "45-59" | "60-69" | "70+";
+
+export interface SasaranRiilRow {
+  posyandu: number;
+  kelompok_umur: KelompokUmurRiil;
+  laki_laki: number;
+  perempuan: number;
+  total: number;
+  periode: string;
+  keterangan: string;
 }
 
 export interface PumaData {

@@ -27,6 +27,12 @@ import {
   type RekapCounts,
   type RekapitulasiPosyanduResult,
 } from "./posyanduLaporan";
+import {
+  formatPct,
+  SASARAN_RIIL_FOOTNOTE,
+  type CoverageCell,
+  type LaporanDataSasaranResult,
+} from "./sasaranRiil";
 import type { GeneratedPdfResult } from "./pdfLaporan";
 
 function formatTanggalCetakHariIni(): string {
@@ -978,5 +984,233 @@ export function generateRekapitulasiKemenkesPdf(
   const posSeg =
     rekapList.length === 1 ? `Pos${rekapList[0].posyandu}` : "Semua_Posyandu";
   const fileName = `Rekap_Kemenkes_${posSeg}_${sanitizeFileSegment(namaBulan)}_${tahun}.pdf`;
+  return triggerPdfDownload(doc, fileName);
+}
+
+function coverageRowToPdf(
+  label: string,
+  cell: CoverageCell,
+  bold = false
+): RowInput {
+  const fill: [number, number, number] = [240, 240, 240];
+  const s = (halign: "left" | "center") =>
+    bold ? { fontStyle: "bold" as const, fillColor: fill, halign } : { halign };
+  return [
+    { content: label, styles: s("left") },
+    { content: String(cell.riil), styles: s("center") },
+    { content: String(cell.terdaftar), styles: s("center") },
+    { content: String(cell.hadirBulanIni), styles: s("center") },
+    { content: formatPct(cell.cakupanRiilPct), styles: s("center") },
+    { content: formatPct(cell.cakupanTerdaftarPct), styles: s("center") },
+    { content: String(cell.hadirKumulatif), styles: s("center") },
+    { content: formatPct(cell.cakupanKumulatifRiilPct), styles: s("center") },
+  ];
+}
+
+/**
+ * C & D. PDF Hitam-Putih A4 Landscape: Laporan Data Sasaran (Dua Penyebut) + Daftar Tidak Hadir
+ */
+export function generateLaporanDataSasaranPdf(
+  report: LaporanDataSasaranResult,
+  bulan: number,
+  tahun: number
+): GeneratedPdfResult {
+  const namaBulan = NAMA_BULAN[bulan - 1] ?? String(bulan);
+  const periodeLabel = `${namaBulan} ${tahun}`;
+  const tanggalCetak = formatTanggalID(getTodayISO());
+
+  const doc = new jsPDF({
+    orientation: "landscape",
+    unit: "mm",
+    format: "a4",
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 8;
+  const contentWidth = pageWidth - marginX * 2;
+
+  report.perPosyandu.forEach((posReport, idx) => {
+    if (idx > 0) doc.addPage();
+
+    doc.setDrawColor(0, 0, 0);
+    doc.setLineWidth(0.5);
+    doc.rect(marginX, 8, contentWidth, 16);
+    doc.setTextColor(0, 0, 0);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.text(
+      "LAPORAN DATA SASARAN & CAKUPAN (DUA PENYEBUT)",
+      pageWidth / 2,
+      14.5,
+      { align: "center" }
+    );
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.text(
+      `Posyandu ILP ${posReport.posyandu} (${posReport.rwLabel})  |  Kelurahan Plosokerep  |  Periode: ${periodeLabel}`,
+      pageWidth / 2,
+      20.5,
+      { align: "center" }
+    );
+
+    const bodyRows: RowInput[] = [];
+    for (const r of posReport.rows) {
+      bodyRows.push(coverageRowToPdf(`${r.kelompok_umur} th - Laki-laki`, r.L));
+      bodyRows.push(coverageRowToPdf(`${r.kelompok_umur} th - Perempuan`, r.P));
+      bodyRows.push(coverageRowToPdf(`Subtotal ${r.kelompok_umur} th`, r.total, true));
+    }
+    bodyRows.push(coverageRowToPdf(`Total Pos ${posReport.posyandu} - Laki-laki`, posReport.totalL, true));
+    bodyRows.push(coverageRowToPdf(`Total Pos ${posReport.posyandu} - Perempuan`, posReport.totalP, true));
+    bodyRows.push(coverageRowToPdf(`TOTAL POSYANDU ${posReport.posyandu}`, posReport.total, true));
+
+    if (idx === report.perPosyandu.length - 1 && report.perPosyandu.length > 1) {
+      bodyRows.push(coverageRowToPdf("TOTAL KELURAHAN (L)", report.kelurahanTotalL, true));
+      bodyRows.push(coverageRowToPdf("TOTAL KELURAHAN (P)", report.kelurahanTotalP, true));
+      bodyRows.push(coverageRowToPdf("TOTAL KELURAHAN (RW 1-7)", report.kelurahanTotal, true));
+    }
+
+    autoTable(doc, {
+      startY: 28,
+      margin: { left: marginX, right: marginX },
+      tableWidth: contentWidth,
+      theme: "grid",
+      head: [
+        [
+          "Kelompok Umur / JK",
+          "Sasaran Riil",
+          "Terdaftar Aktif",
+          "Hadir Bulan Ini",
+          "Cakupan Riil (%)",
+          "Cakupan Terdaftar (%)",
+          `Kumulatif Jan–${namaBulan.slice(0, 3)}`,
+          "Cakupan Kum. Riil (%)",
+        ],
+      ],
+      body: bodyRows,
+      styles: {
+        font: "helvetica",
+        fontSize: 7.5,
+        cellPadding: 1.5,
+        textColor: [0, 0, 0],
+        lineColor: [0, 0, 0],
+        lineWidth: 0.18,
+      },
+      headStyles: {
+        fillColor: [232, 232, 232],
+        textColor: [0, 0, 0],
+        fontStyle: "bold",
+        halign: "center",
+      },
+      columnStyles: {
+        0: { cellWidth: 61, halign: "left" },
+        1: { cellWidth: 28, halign: "center" },
+        2: { cellWidth: 30, halign: "center" },
+        3: { cellWidth: 30, halign: "center" },
+        4: { cellWidth: 32, halign: "center" },
+        5: { cellWidth: 34, halign: "center" },
+        6: { cellWidth: 32, halign: "center" },
+        7: { cellWidth: 34, halign: "center" },
+      },
+    });
+
+    let y =
+      ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable
+        ?.finalY ?? 95) + 4;
+    doc.setFont("helvetica", "italic");
+    doc.setFontSize(7);
+    doc.text(SASARAN_RIIL_FOOTNOTE, marginX, y);
+
+    y += 7;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.text(
+      `DAFTAR TIDAK HADIR / KUNJUNGAN RUMAH (${posReport.tidakHadir.length} orang)`,
+      marginX,
+      y
+    );
+    y += 4;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.5);
+    doc.text(
+      `Terdaftar ${posReport.total.terdaftar} dari sasaran riil ${posReport.total.riil}, belum terdata ${posReport.belumTerdata} orang.`,
+      marginX,
+      y
+    );
+
+    const thBody: RowInput[] =
+      posReport.tidakHadir.length === 0
+        ? [
+            [
+              {
+                content: "Semua sasaran terdaftar aktif telah hadir bulan ini.",
+                colSpan: 6,
+                styles: { halign: "center", cellPadding: 3 },
+              },
+            ],
+          ]
+        : posReport.tidakHadir.map((item, i) => [
+            String(i + 1),
+            item.nama,
+            item.nik || "-",
+            `${item.umur ?? "-"} th / ${item.jenis_kelamin || "-"} / ${item.kelompok_umur || "-"}`,
+            [item.alamat, item.rt_rw ? `RT/RW ${item.rt_rw}` : ""].filter(Boolean).join(", ") || "-",
+            `${item.no_hp || "-"}${item.kunjungan_terakhir ? ` · Kunj. terakhir: ${formatTanggalID(item.kunjungan_terakhir)}` : ""}`,
+          ]);
+
+    autoTable(doc, {
+      startY: y + 2,
+      margin: { top: 10, left: marginX, right: marginX, bottom: 14 },
+      tableWidth: contentWidth,
+      showHead: "everyPage",
+      theme: "grid",
+      head: [["No", "Nama Sasaran", "NIK", "Umur / JK / Klp", "Alamat / RT-RW", "No. HP & Kunj. Terakhir"]],
+      body: thBody,
+      styles: {
+        font: "helvetica",
+        fontSize: 7,
+        cellPadding: 1.4,
+        textColor: [0, 0, 0],
+        lineColor: [0, 0, 0],
+        lineWidth: 0.15,
+      },
+      headStyles: {
+        fillColor: [232, 232, 232],
+        textColor: [0, 0, 0],
+        fontStyle: "bold",
+        halign: "center",
+      },
+      columnStyles: {
+        0: { cellWidth: 10, halign: "center" },
+        1: { cellWidth: 52, halign: "left", fontStyle: "bold" },
+        2: { cellWidth: 34, halign: "center" },
+        3: { cellWidth: 40, halign: "center" },
+        4: { cellWidth: 78, halign: "left" },
+        5: { cellWidth: 67, halign: "left" },
+      },
+    });
+  });
+
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p += 1) {
+    doc.setPage(p);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(0, 0, 0);
+    doc.text(
+      `Laporan Data Sasaran Dua Penyebut · Kelurahan Plosokerep · ${periodeLabel} · Dicetak ${tanggalCetak}`,
+      marginX,
+      pageHeight - 5
+    );
+    doc.text(`Halaman ${p} dari ${totalPages}`, pageWidth - marginX, pageHeight - 5, {
+      align: "right",
+    });
+  }
+
+  const posSeg =
+    report.perPosyandu.length === 1
+      ? `Pos${report.perPosyandu[0].posyandu}`
+      : "Semua_Posyandu";
+  const fileName = `Data_Sasaran_Cakupan_${posSeg}_${sanitizeFileSegment(namaBulan)}_${tahun}.pdf`;
   return triggerPdfDownload(doc, fileName);
 }

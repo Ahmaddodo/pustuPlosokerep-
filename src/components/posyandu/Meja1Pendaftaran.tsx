@@ -38,6 +38,10 @@ import {
   KelompokBadge,
   YaTidakToggle,
 } from "./PosyanduFormControls";
+import {
+  isSasaranPerluDiperiksa,
+  resolvePosyanduFromWilayah,
+} from "../../utils/sasaranRiil";
 
 interface Meja1PendaftaranProps {
   auth: PosyanduAuthSession;
@@ -213,9 +217,12 @@ export function buildSasaranPayload(
   tglLahirNormalized: string,
   idSasaran?: string
 ): Record<string, unknown> {
+  const wilayah = resolvePosyanduFromWilayah(form.rt_rw, form.alamat, posyandu);
   return {
     ...(idSasaran ? { id_sasaran: idSasaran } : {}),
     posyandu: Number(posyandu),
+    posyandu_sasaran: wilayah.posyandu_sasaran,
+    perlu_diperiksa: wilayah.perlu_diperiksa ? "Ya" : "Tidak",
     nama: namaTrimmed,
     nik: form.nik.trim(),
     tanggal_lahir: tglLahirNormalized,
@@ -618,6 +625,11 @@ export function Meja1Pendaftaran({
       const savedBirthNormalized =
         toISODateOnly(savedBirthRaw) || tglLahirNormalized;
 
+      const wilayahPreview = resolvePosyanduFromWilayah(
+        form.rt_rw,
+        form.alamat,
+        posyandu
+      );
       const result: SasaranPosyandu = {
         ...editingSasaran,
         ...saved,
@@ -625,6 +637,11 @@ export function Meja1Pendaftaran({
           saved?.id_sasaran || editingSasaran?.id_sasaran || `tmp-${Date.now()}`
         ),
         posyandu: saved?.posyandu ?? posyandu,
+        posyandu_sasaran:
+          saved?.posyandu_sasaran ?? wilayahPreview.posyandu_sasaran,
+        perlu_diperiksa:
+          saved?.perlu_diperiksa ??
+          (wilayahPreview.perlu_diperiksa ? "Ya" : "Tidak"),
         nama: String(saved?.nama || namaTrimmed),
         nik: String(saved?.nik ?? form.nik.trim()),
         tanggal_lahir: savedBirthNormalized,
@@ -920,6 +937,24 @@ export function Meja1Pendaftaran({
                   placeholder="Contoh: 02/01"
                   className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 />
+                {(() => {
+                  const w = resolvePosyanduFromWilayah(
+                    form.rt_rw,
+                    form.alamat,
+                    posyandu
+                  );
+                  return (
+                    <p
+                      className={`mt-1 text-[11px] font-medium ${
+                        w.perlu_diperiksa
+                          ? "text-[#9A6200]"
+                          : "text-[#0D6B5F]"
+                      }`}
+                    >
+                      {w.keterangan}
+                    </p>
+                  );
+                })()}
               </div>
 
               <div className="min-w-0">
@@ -1149,6 +1184,11 @@ export function Meja1Pendaftaran({
                         {s.nama}
                       </span>
                       {kelompok ? <KelompokBadge kelompok={kelompok} /> : null}
+                      {isSasaranPerluDiperiksa(s) ? (
+                        <span className="rounded-md border border-[#F3D892] bg-[#FEF9EC] px-1.5 py-0.5 text-[10px] font-bold text-[#9A6200]">
+                          Perlu diperiksa
+                        </span>
+                      ) : null}
                     </div>
                     <p className="mt-1 text-[13px] text-[#546B66] sm:mt-0.5 sm:text-xs">
                       {s.nik ? <span className="font-mono">{s.nik} · </span> : null}

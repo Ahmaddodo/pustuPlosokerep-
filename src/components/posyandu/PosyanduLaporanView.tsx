@@ -10,22 +10,27 @@ import {
   Printer,
   RefreshCw,
   Search,
+  Settings2,
   UserCheck,
+  Users,
 } from "lucide-react";
 import {
   laporanBulananApi,
   listKunjunganApi,
   listSasaranApi,
+  listSasaranRiilApi,
 } from "../../posyanduApi";
 import type {
   KunjunganPosyandu,
   LaporanBulananPosyandu,
   PosyanduAuthSession,
   SasaranPosyandu,
+  SasaranRiilRow,
 } from "../../posyanduTypes";
 import { formatTanggalID, NAMA_BULAN, normalizeDateInput, toNumber } from "../../utils/format";
 import {
   generateKartuBantuPdf,
+  generateLaporanDataSasaranPdf,
   generateRekapitulasiKemenkesPdf,
 } from "../../utils/pdfPosyandu";
 import type { GeneratedPdfResult } from "../../utils/pdfLaporan";
@@ -54,8 +59,50 @@ import {
   type RekapCounts,
   type RekapitulasiPosyanduResult,
 } from "../../utils/posyanduLaporan";
+import {
+  cloneDefaultSasaranRiil,
+  computeLaporanDataSasaran,
+  formatPct,
+  normalizeSasaranRiilRows,
+  SASARAN_RIIL_FOOTNOTE,
+  type CoverageCell,
+  type LaporanDataSasaranResult,
+} from "../../utils/sasaranRiil";
+import { SasaranRiilSettingsView } from "./SasaranRiilSettingsView";
 
-type LaporanTab = "kartu_bantu" | "rekap_bulanan";
+type LaporanTab =
+  | "rekap_bulanan"
+  | "kartu_bantu"
+  | "data_sasaran"
+  | "sasaran_riil";
+
+function CoverageRow({
+  label,
+  cell,
+  bold = false,
+}: {
+  label: string;
+  cell: CoverageCell;
+  bold?: boolean;
+}) {
+  const cls = bold ? "bg-[#F0F0F0] font-bold" : "bg-white";
+  const tdNum =
+    "border border-black px-2 py-1.5 text-center font-mono text-[11px] tabular-nums";
+  return (
+    <tr className={cls}>
+      <td className="border border-black px-2 py-1.5 text-left text-[11px] whitespace-nowrap">
+        {label}
+      </td>
+      <td className={tdNum}>{cell.riil}</td>
+      <td className={tdNum}>{cell.terdaftar}</td>
+      <td className={tdNum}>{cell.hadirBulanIni}</td>
+      <td className={tdNum}>{formatPct(cell.cakupanRiilPct)}</td>
+      <td className={tdNum}>{formatPct(cell.cakupanTerdaftarPct)}</td>
+      <td className={tdNum}>{cell.hadirKumulatif}</td>
+      <td className={tdNum}>{formatPct(cell.cakupanKumulatifRiilPct)}</td>
+    </tr>
+  );
+}
 
 interface PosyanduLaporanViewProps {
   auth: PosyanduAuthSession;
@@ -170,6 +217,16 @@ export function PosyanduLaporanView({
   const [rekapList, setRekapList] = useState<RekapitulasiPosyanduResult[]>([]);
   const [loadingRekap, setLoadingRekap] = useState(false);
 
+  // State C & D: Sasaran Riil & Data Sasaran Dua Penyebut
+  const [sasaranRiilRows, setSasaranRiilRows] = useState<SasaranRiilRow[]>(() =>
+    cloneDefaultSasaranRiil()
+  );
+  const [sasaranRiilUsingFallback, setSasaranRiilUsingFallback] = useState(false);
+  const [loadingSasaranRiil, setLoadingSasaranRiil] = useState(false);
+  const [dataSasaranReport, setDataSasaranReport] =
+    useState<LaporanDataSasaranResult | null>(null);
+  const [loadingDataSasaran, setLoadingDataSasaran] = useState(false);
+
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfReady, setPdfReady] = useState<GeneratedPdfResult | null>(null);
@@ -177,6 +234,7 @@ export function PosyanduLaporanView({
   const sasaranReqSeqRef = useRef(0);
   const riwayatReqSeqRef = useRef(0);
   const rekapReqSeqRef = useRef(0);
+  const dataSasaranReqSeqRef = useRef(0);
 
   const yearOptions = useMemo(() => {
     const y = defaultPeriod.tahun;
@@ -338,14 +396,114 @@ export function PosyanduLaporanView({
     }
   }, [auth, posyandu, bulan, tahun, onToast]);
 
+  const loadSasaranRiil = useCallback(async (): Promise<SasaranRiilRow[]> => {
+    setLoadingSasaranRiil(true);
+    try {
+      const rows = await listSasaranRiilApi(auth);
+      if (rows.length > 0) {
+        const normalized = normalizeSasaranRiilRows(rows);
+        setSasaranRiilRows(normalized);
+        setSasaranRiilUsingFallback(false);
+        return normalized;
+      }
+      const fallback = cloneDefaultSasaranRiil();
+      setSasaranRiilRows(fallback);
+      setSasaranRiilUsingFallback(true);
+      return fallback;
+    } catch {
+      const fallback = cloneDefaultSasaranRiil();
+      setSasaranRiilRows(fallback);
+      setSasaranRiilUsingFallback(true);
+      return fallback;
+    } finally {
+      setLoadingSasaranRiil(false);
+    }
+  }, [auth]);
+
+  const loadDataSasaran = useCallback(
+    async (riilOverride?: SasaranRiilRow[]) => {
+      const seq = ++dataSasaranReqSeqRef.current;
+      setLoadingDataSasaran(true);
+      setErrorMsg(null);
+      setPdfReady(null);
+      try {
+        const riilRows = riilOverride ?? (await loadSasaranRiil());
+        const targetPosList = posyandu === 0 ? [...POSYANDU_LIST] : [posyandu];
+
+        const [masterResults, kunResults] = await Promise.all([
+          Promise.allSettled(
+            POSYANDU_LIST.map((posNum) => listSasaranApi(auth, posNum))
+          ),
+          Promise.allSettled(
+            targetPosList.map((posNum) =>
+              listKunjunganApi(auth, { posyandu: posNum, tahun })
+            )
+          ),
+        ]);
+
+        const masterMerged: SasaranPosyandu[] = [];
+        masterResults.forEach((res, idx) => {
+          if (res.status === "fulfilled") {
+            const posNum = POSYANDU_LIST[idx];
+            masterMerged.push(
+              ...res.value.map((s) => ({
+                ...s,
+                posyandu: s.posyandu || posNum,
+              }))
+            );
+          }
+        });
+
+        const kunMerged: KunjunganPosyandu[] = [];
+        kunResults.forEach((res, idx) => {
+          if (res.status === "fulfilled") {
+            const posNum = targetPosList[idx];
+            kunMerged.push(
+              ...res.value.map((k) => ({
+                ...k,
+                posyandu: k.posyandu || posNum,
+              }))
+            );
+          }
+        });
+
+        if (seq !== dataSasaranReqSeqRef.current) return;
+        const computed = computeLaporanDataSasaran({
+          bulan,
+          tahun,
+          targetPosyanduList: targetPosList,
+          sasaranRiilRows: riilRows,
+          sasaranMasterList: masterMerged,
+          kunjunganTahunList: kunMerged,
+        });
+        setDataSasaranReport(computed);
+      } catch (err) {
+        if (seq !== dataSasaranReqSeqRef.current) return;
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Gagal memuat laporan data sasaran.";
+        setErrorMsg(msg);
+        onToast("error", msg);
+      } finally {
+        if (seq === dataSasaranReqSeqRef.current) setLoadingDataSasaran(false);
+      }
+    },
+    [auth, posyandu, bulan, tahun, loadSasaranRiil, onToast]
+  );
+
   useEffect(() => {
     setPdfReady(null);
     if (activeTab === "kartu_bantu") {
       void loadSasaran();
-    } else {
+    } else if (activeTab === "rekap_bulanan") {
       void loadRekapBulanan();
+    } else if (activeTab === "data_sasaran") {
+      void loadDataSasaran();
+    } else if (activeTab === "sasaran_riil") {
+      void loadSasaranRiil();
     }
-  }, [activeTab, loadSasaran, loadRekapBulanan]);
+  }, [activeTab, loadSasaran, loadRekapBulanan, loadDataSasaran, loadSasaranRiil]);
 
   useEffect(() => {
     if (activeTab === "kartu_bantu") {
@@ -416,20 +574,32 @@ export function PosyanduLaporanView({
   const isBusy =
     activeTab === "kartu_bantu"
       ? loadingSasaran || loadingKunjunganSasaran
-      : loadingRekap;
+      : activeTab === "rekap_bulanan"
+        ? loadingRekap
+        : activeTab === "data_sasaran"
+          ? loadingDataSasaran || loadingSasaranRiil
+          : loadingSasaranRiil;
 
   const canExport =
     activeTab === "kartu_bantu"
       ? Boolean(selectedSasaran) && !loadingKunjunganSasaran
-      : rekapList.length > 0 && !loadingRekap;
+      : activeTab === "rekap_bulanan"
+        ? rekapList.length > 0 && !loadingRekap
+        : activeTab === "data_sasaran"
+          ? Boolean(dataSasaranReport) && !loadingDataSasaran
+          : false;
 
   const handleRefresh = () => {
     setPdfReady(null);
     if (activeTab === "kartu_bantu") {
       void loadSasaran();
       if (selectedSasaranId) void loadKunjunganBySasaran(selectedSasaranId);
-    } else {
+    } else if (activeTab === "rekap_bulanan") {
       void loadRekapBulanan();
+    } else if (activeTab === "data_sasaran") {
+      void loadDataSasaran();
+    } else {
+      void loadSasaranRiil();
     }
   };
 
@@ -438,16 +608,20 @@ export function PosyanduLaporanView({
     setPdfBusy(true);
     try {
       if (pdfReady?.url) URL.revokeObjectURL(pdfReady.url);
-      const res =
-        activeTab === "kartu_bantu" && selectedSasaran
-          ? generateKartuBantuPdf(
-              selectedSasaran,
-              kunjungan12Bulan,
-              selectedSasaranPosLabel,
-              bulan,
-              tahun
-            )
-          : generateRekapitulasiKemenkesPdf(rekapList, bulan, tahun);
+      let res: GeneratedPdfResult;
+      if (activeTab === "kartu_bantu" && selectedSasaran) {
+        res = generateKartuBantuPdf(
+          selectedSasaran,
+          kunjungan12Bulan,
+          selectedSasaranPosLabel,
+          bulan,
+          tahun
+        );
+      } else if (activeTab === "data_sasaran" && dataSasaranReport) {
+        res = generateLaporanDataSasaranPdf(dataSasaranReport, bulan, tahun);
+      } else {
+        res = generateRekapitulasiKemenkesPdf(rekapList, bulan, tahun);
+      }
       setPdfReady(res);
       onToast("success", `PDF ${res.filename} berhasil dibuat.`);
     } catch (err) {
@@ -517,35 +691,63 @@ export function PosyanduLaporanView({
         <div
           role="tablist"
           aria-label="Jenis laporan Posyandu ILP"
-          className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2"
+          className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "rekap_bulanan"}
             onClick={() => setActiveTab("rekap_bulanan")}
-            className={`flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-colors sm:text-sm ${
+            className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors sm:text-sm ${
               activeTab === "rekap_bulanan"
                 ? "border-[#0F766E] bg-[#0F766E] text-white"
                 : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
             }`}
           >
             <ClipboardList className="h-4 w-4 shrink-0" />
-            <span>Rekapitulasi Bulanan Kemenkes</span>
+            <span>Rekap Kemenkes</span>
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "kartu_bantu"}
             onClick={() => setActiveTab("kartu_bantu")}
-            className={`flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-colors sm:text-sm ${
+            className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors sm:text-sm ${
               activeTab === "kartu_bantu"
                 ? "border-[#0F766E] bg-[#0F766E] text-white"
                 : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
             }`}
           >
             <UserCheck className="h-4 w-4 shrink-0" />
-            <span>Kartu Bantu Per Orang</span>
+            <span>Kartu Bantu</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "data_sasaran"}
+            onClick={() => setActiveTab("data_sasaran")}
+            className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors sm:text-sm ${
+              activeTab === "data_sasaran"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
+            }`}
+          >
+            <Users className="h-4 w-4 shrink-0" />
+            <span>Data Sasaran</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "sasaran_riil"}
+            onClick={() => setActiveTab("sasaran_riil")}
+            className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors sm:text-sm ${
+              activeTab === "sasaran_riil"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
+            }`}
+          >
+            <Settings2 className="h-4 w-4 shrink-0" />
+            <span>Sasaran Riil</span>
           </button>
         </div>
 
@@ -1304,6 +1506,259 @@ export function PosyanduLaporanView({
           </div>
         )
       ) : null}
+
+      {/* =========== C & D. LAPORAN DATA SASARAN (DUA PENYEBUT) & TIDAK HADIR =========== */}
+      {activeTab === "data_sasaran" ? (
+        loadingDataSasaran ? (
+          <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E5DDD0] bg-white py-12 text-sm text-[#546B66] print:hidden">
+            <Loader2 className="h-5 w-5 animate-spin text-[#0F766E]" />
+            <span>Menghitung cakupan dua penyebut &amp; daftar tidak hadir...</span>
+          </div>
+        ) : dataSasaranReport ? (
+          <div className="space-y-5">
+            {sasaranRiilUsingFallback ? (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-xl border border-[#F3D892] bg-[#FEF9EC] px-3.5 py-2.5 text-xs font-medium text-[#9A6200] print:hidden"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  Sheet <code>sasaran_riil</code> belum aktif di server — memakai
+                  angka awal resmi RW 1–7 (total 2.327 orang).
+                </span>
+              </div>
+            ) : null}
+
+            {dataSasaranReport.perPosyandu.map((posReport, idx) => (
+              <article
+                key={posReport.posyandu}
+                className={`posyandu-print-sheet box-border w-full max-w-full rounded-2xl border border-black bg-white p-3 text-black sm:p-5 ${
+                  idx > 0 ? "posyandu-page-break" : ""
+                }`}
+              >
+                <header className="border-2 border-black px-3 py-2.5 text-center">
+                  <h2 className="text-sm font-extrabold tracking-wide uppercase sm:text-base">
+                    LAPORAN DATA SASARAN &amp; CAKUPAN (DUA PENYEBUT)
+                  </h2>
+                  <p className="mt-0.5 text-xs font-semibold sm:text-sm">
+                    Posyandu ILP {posReport.posyandu} ({posReport.rwLabel}) · Kelurahan Plosokerep · Periode: {periodeLabel}
+                  </p>
+                </header>
+
+                <div className="mt-3 mb-1 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold">
+                    Posisi akhir bulan: {formatTanggalID(dataSasaranReport.endOfMonthISO)}
+                  </span>
+                  <span className="text-[11px] text-[#444] sm:hidden print:hidden">
+                    Geser tabel ke samping →
+                  </span>
+                </div>
+
+                <div className="posyandu-print-scroll max-w-full overflow-x-auto border border-black">
+                  <table className="posyandu-bw-table w-full min-w-[780px] border-collapse text-[11px]">
+                    <thead className="bg-[#EBEBEB]">
+                      <tr>
+                        <th className="border border-black px-2 py-1.5 text-left font-bold">
+                          Kelompok Umur / JK
+                        </th>
+                        <th className="border border-black px-2 py-1.5 text-center font-bold">
+                          Sasaran Riil Wilayah
+                        </th>
+                        <th className="border border-black px-2 py-1.5 text-center font-bold">
+                          Terdaftar Aktif
+                        </th>
+                        <th className="border border-black px-2 py-1.5 text-center font-bold">
+                          Hadir Bulan Ini (Unik)
+                        </th>
+                        <th className="border border-black px-2 py-1.5 text-center font-bold">
+                          Cakupan dari Sasaran Riil
+                        </th>
+                        <th className="border border-black px-2 py-1.5 text-center font-bold">
+                          Cakupan dari Terdaftar
+                        </th>
+                        <th className="border border-black px-2 py-1.5 text-center font-bold">
+                          Hadir Kumulatif Jan–{NAMA_BULAN[bulan - 1]?.slice(0, 3)}
+                        </th>
+                        <th className="border border-black px-2 py-1.5 text-center font-bold">
+                          Cakupan Kumulatif (Riil)
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {posReport.rows.map((r) => (
+                        <FragmentRow key={r.kelompok_umur} row={r} />
+                      ))}
+                      <CoverageRow
+                        label={`Total Posyandu ${posReport.posyandu} · Laki-laki`}
+                        cell={posReport.totalL}
+                        bold
+                      />
+                      <CoverageRow
+                        label={`Total Posyandu ${posReport.posyandu} · Perempuan`}
+                        cell={posReport.totalP}
+                        bold
+                      />
+                      <CoverageRow
+                        label={`TOTAL POSYANDU ${posReport.posyandu} (${posReport.rwLabel})`}
+                        cell={posReport.total}
+                        bold
+                      />
+                      {idx === dataSasaranReport.perPosyandu.length - 1 &&
+                      dataSasaranReport.perPosyandu.length > 1 ? (
+                        <>
+                          <CoverageRow
+                            label="TOTAL KELURAHAN · Laki-laki"
+                            cell={dataSasaranReport.kelurahanTotalL}
+                            bold
+                          />
+                          <CoverageRow
+                            label="TOTAL KELURAHAN · Perempuan"
+                            cell={dataSasaranReport.kelurahanTotalP}
+                            bold
+                          />
+                          <CoverageRow
+                            label="TOTAL KELURAHAN PLOSOKEREP (RW 1–7)"
+                            cell={dataSasaranReport.kelurahanTotal}
+                            bold
+                          />
+                        </>
+                      ) : null}
+                    </tbody>
+                  </table>
+                </div>
+
+                <p className="mt-1.5 text-[11px] italic text-black">
+                  {SASARAN_RIIL_FOOTNOTE}
+                </p>
+
+                {/* D. Daftar Tidak Hadir / Kunjungan Rumah */}
+                <div className="mt-4">
+                  <h3 className="text-xs font-extrabold uppercase">
+                    Daftar Tidak Hadir &amp; Kunjungan Rumah ({posReport.tidakHadir.length} orang)
+                  </h3>
+                  <p className="mt-1 mb-2 rounded-lg border border-black bg-[#F5F5F5] px-3 py-2 text-xs font-semibold">
+                    Terdaftar {posReport.total.terdaftar.toLocaleString("id-ID")} dari sasaran riil{" "}
+                    {posReport.total.riil.toLocaleString("id-ID")}, belum terdata{" "}
+                    {posReport.belumTerdata.toLocaleString("id-ID")} orang
+                  </p>
+
+                  <div className="posyandu-print-scroll max-w-full overflow-x-auto border border-black">
+                    <table className="posyandu-bw-table w-full min-w-[640px] border-collapse text-xs">
+                      <thead className="bg-[#EBEBEB]">
+                        <tr>
+                          <th className="w-10 border border-black px-2 py-1.5 text-center font-bold">
+                            No
+                          </th>
+                          <th className="border border-black px-2 py-1.5 text-left font-bold">
+                            Nama Sasaran
+                          </th>
+                          <th className="border border-black px-2 py-1.5 text-center font-bold">
+                            NIK
+                          </th>
+                          <th className="border border-black px-2 py-1.5 text-center font-bold">
+                            Umur / JK / Klp
+                          </th>
+                          <th className="border border-black px-2 py-1.5 text-left font-bold">
+                            Alamat / RT-RW
+                          </th>
+                          <th className="border border-black px-2 py-1.5 text-left font-bold">
+                            No. HP &amp; Kunjungan Terakhir
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {posReport.tidakHadir.length === 0 ? (
+                          <tr>
+                            <td
+                              colSpan={6}
+                              className="border border-black px-3 py-4 text-center text-xs"
+                            >
+                              Semua sasaran terdaftar aktif di Posyandu {posReport.posyandu} telah hadir pada {periodeLabel}.
+                            </td>
+                          </tr>
+                        ) : (
+                          posReport.tidakHadir.map((item, i) => (
+                            <tr key={item.id_sasaran || `${item.nama}-${i}`}>
+                              <td className="border border-black px-2 py-1.5 text-center">
+                                {i + 1}
+                              </td>
+                              <td className="border border-black px-2 py-1.5 font-semibold">
+                                {item.nama}
+                                {item.perlu_diperiksa ? (
+                                  <span className="ml-1.5 inline-block border border-black px-1 text-[10px] font-bold">
+                                    Perlu diperiksa
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="border border-black px-2 py-1.5 text-center font-mono">
+                                {item.nik || "-"}
+                              </td>
+                              <td className="border border-black px-2 py-1.5 text-center whitespace-nowrap">
+                                {item.umur ?? "-"} th / {item.jenis_kelamin || "-"} /{" "}
+                                {item.kelompok_umur || "-"}
+                              </td>
+                              <td className="border border-black px-2 py-1.5">
+                                {[item.alamat, item.rt_rw ? `RT/RW ${item.rt_rw}` : ""]
+                                  .filter(Boolean)
+                                  .join(", ") || "-"}
+                              </td>
+                              <td className="border border-black px-2 py-1.5">
+                                {item.no_hp || "-"}
+                                {item.kunjungan_terakhir
+                                  ? ` · Terakhir: ${formatTanggalID(item.kunjungan_terakhir)}`
+                                  : " · Belum pernah hadir"}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : null
+      ) : null}
+
+      {/* =========== A. PENGATURAN SASARAN RIIL =========== */}
+      {activeTab === "sasaran_riil" ? (
+        loadingSasaranRiil ? (
+          <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E5DDD0] bg-white py-12 text-sm text-[#546B66]">
+            <Loader2 className="h-5 w-5 animate-spin text-[#0F766E]" />
+            <span>Memuat data sasaran riil wilayah...</span>
+          </div>
+        ) : (
+          <SasaranRiilSettingsView
+            auth={auth}
+            rows={sasaranRiilRows}
+            usingFallbackData={sasaranRiilUsingFallback}
+            onSaved={(updated) => {
+              setSasaranRiilRows(updated);
+              setSasaranRiilUsingFallback(false);
+            }}
+            onToast={onToast}
+          />
+        )
+      ) : null}
     </div>
+  );
+}
+
+function FragmentRow({
+  row,
+}: {
+  row: LaporanDataSasaranResult["perPosyandu"][number]["rows"][number];
+}) {
+  return (
+    <>
+      <CoverageRow label={`${row.kelompok_umur} th · Laki-laki`} cell={row.L} />
+      <CoverageRow label={`${row.kelompok_umur} th · Perempuan`} cell={row.P} />
+      <CoverageRow
+        label={`Subtotal ${row.kelompok_umur} th`}
+        cell={row.total}
+        bold
+      />
+    </>
   );
 }
