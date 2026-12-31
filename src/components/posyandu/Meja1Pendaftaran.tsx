@@ -21,12 +21,13 @@ import type {
   SasaranPosyandu,
   YaTidak,
 } from "../../posyanduTypes";
-import { normalizeDateInput } from "../../utils/format";
+import { formatTanggalID, normalizeDateInput } from "../../utils/format";
 import {
   clearDraft,
   extractRiwayatList,
   formatStatusConflictMessage,
   getKelompokUsia,
+  hasKunjunganPadaTanggal,
   hitungUmur,
   isStatusConflictError,
   loadDraft,
@@ -501,8 +502,15 @@ export function Meja1Pendaftaran({
   };
 
   async function handleRegister(sasaran: SasaranPosyandu) {
-    const sid = String(sasaran.id_sasaran);
+    const sid = String(sasaran.id_sasaran).trim();
     if (registeringRef.current.has(sid)) return;
+    if (registeredIdsToday.has(sid)) {
+      const dupMsg = `${sasaran.nama} sudah terdaftar pada tanggal ${formatTanggalID(tanggal)}. Satu sasaran hanya boleh memiliki satu kunjungan pada satu tanggal pelayanan.`;
+      setErrorMsg(dupMsg);
+      onToast("error", dupMsg);
+      return;
+    }
+
     registeringRef.current.add(sid);
     setRegisteringId(sid);
     setErrorMsg(null);
@@ -510,6 +518,14 @@ export function Meja1Pendaftaran({
       const riwayatList = await listKunjunganApi(auth, {
         id_sasaran: sasaran.id_sasaran,
       }).catch(() => []);
+
+      if (hasKunjunganPadaTanggal(sid, riwayatList, tanggal)) {
+        const dupMsg = `${sasaran.nama} sudah memiliki kunjungan pada tanggal ${formatTanggalID(tanggal)}. Satu sasaran hanya boleh memiliki satu kunjungan pada satu tanggal pelayanan.`;
+        setErrorMsg(dupMsg);
+        onToast("error", dupMsg);
+        onReloadAntrian?.();
+        return;
+      }
 
       const jenisKunjunganAwal = tentukanJenisKunjungan(
         { id_sasaran: sasaran.id_sasaran, tanggal },
@@ -1164,10 +1180,10 @@ export function Meja1Pendaftaran({
                   : hitungUmur(getSasaranBirthDate(s), tanggal);
               const kelompok =
                 s.kelompok || getKelompokUsia(Number.isFinite(umur) ? umur : null);
-              const sudahHariIni =
-                Boolean(s.sudah_daftar_hari_ini) ||
-                registeredIdsToday.has(String(s.id_sasaran));
-              const busy = registeringId === s.id_sasaran;
+              const sudahHariIni = registeredIdsToday.has(
+                String(s.id_sasaran).trim()
+              );
+              const busy = registeringId === String(s.id_sasaran).trim();
 
               return (
                 <div
@@ -1217,10 +1233,14 @@ export function Meja1Pendaftaran({
                         <span>Menyimpan...</span>
                       </button>
                     ) : sudahHariIni ? (
-                      <span className="inline-flex h-[52px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0D6B5F] sm:h-11 sm:flex-none sm:text-xs">
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex h-[52px] flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-xl bg-[#E6F5F1] px-3 text-[15px] font-bold text-[#0D6B5F] opacity-90 sm:h-11 sm:flex-none sm:text-xs"
+                      >
                         <CheckCircle2 className="h-4 w-4" />
                         <span>Terdaftar Hari Ini</span>
-                      </span>
+                      </button>
                     ) : (
                       <button
                         type="button"

@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Loader2,
+  Save,
   Sparkles,
 } from "lucide-react";
 import { listKunjunganApi, simpanKunjunganApi } from "../../posyanduApi";
@@ -17,7 +18,6 @@ import type {
 } from "../../posyanduTypes";
 import { formatTanggalID } from "../../utils/format";
 import {
-  addOneMonthISO,
   CARA_EDUKASI_OPTIONS,
   clearDraft,
   extractKesepakatanLalu,
@@ -25,6 +25,7 @@ import {
   formatStatusConflictMessage,
   getAlasanRujuk,
   getDraftKey,
+  getKunjunganTanggal,
   getSuggestedTopikEdukasi,
   isItemRujuk,
   isSemuaHasilSehat,
@@ -53,6 +54,7 @@ interface Meja5PenyuluhanProps {
   onSaved: (updated: KunjunganPosyandu) => void;
   onConflict?: () => void;
   onToast: (type: "success" | "error", text: string) => void;
+  editMode?: boolean;
 }
 
 interface Meja5FormState {
@@ -78,8 +80,12 @@ export function Meja5Penyuluhan({
   onSaved,
   onConflict,
   onToast,
+  editMode = false,
 }: Meja5PenyuluhanProps) {
-  const draftKey = getDraftKey(posyandu, tanggal, 5, String(item.id_sasaran));
+  const effectiveTanggal = editMode
+    ? getKunjunganTanggal(item) || tanggal
+    : tanggal;
+  const draftKey = getDraftKey(posyandu, effectiveTanggal, 5, String(item.id_sasaran));
   const suggested = useMemo(() => getSuggestedTopikEdukasi(item), [item]);
   const semuaSehat = useMemo(() => isSemuaHasilSehat(item), [item]);
   const rujuk = isItemRujuk(item);
@@ -116,33 +122,37 @@ export function Meja5Penyuluhan({
   }, [auth, item]);
 
   const jenisKunjungan: "Baru" | "Lama" = useMemo(() => {
+    if (editMode) {
+      return String(item.jenis_kunjungan || "").trim().toLowerCase() === "lama"
+        ? "Lama"
+        : "Baru";
+    }
     if (riwayatLoaded || riwayat.length > 0) {
-      return tentukanJenisKunjungan(item, riwayat, tanggal);
+      return tentukanJenisKunjungan(item, riwayat, effectiveTanggal);
     }
     return String(item.jenis_kunjungan || "").trim().toLowerCase() === "lama"
       ? "Lama"
       : "Baru";
-  }, [item, riwayat, riwayatLoaded, tanggal]);
+  }, [editMode, item, riwayat, riwayatLoaded, effectiveTanggal]);
 
   const [form, setForm] = useState<Meja5FormState>(() => {
-    const saved = loadDraft<Meja5FormState>(draftKey);
+    const saved = editMode ? null : loadDraft<Meja5FormState>(draftKey);
     if (saved) return saved;
     const existingTopik = parseStringList(item.topik_edukasi ?? item.edukasi);
     return {
-      topik_edukasi: existingTopik.length > 0 ? existingTopik : suggested,
+      topik_edukasi:
+        editMode || existingTopik.length > 0 ? existingTopik : suggested,
       cara_edukasi: String(item.cara_edukasi || "Konseling perorangan"),
       pmt: toYaTidak(item.pmt),
       pmt_jenis: String(item.pmt_jenis || ""),
       suplemen: String(item.suplemen || ""),
       tindak_lanjut_rujuk: String(item.tindak_lanjut_rujuk || ""),
-      jadwal_kembali: item.jadwal_kembali
-        ? String(item.jadwal_kembali)
-        : addOneMonthISO(tanggal),
+      jadwal_kembali: item.jadwal_kembali ? String(item.jadwal_kembali) : "",
       evaluasi_kesepakatan_lalu:
         (item.evaluasi_kesepakatan_lalu as EvaluasiKesepakatan) || "",
       kesepakatan: item.kesepakatan
         ? String(item.kesepakatan)
-        : semuaSehat
+        : !editMode && semuaSehat
           ? SARAN_KESEPAKATAN_SEHAT
           : "",
       keterangan: String(item.keterangan || ""),
@@ -155,8 +165,9 @@ export function Meja5Penyuluhan({
   const savingRef = useRef(false);
 
   useEffect(() => {
+    if (editMode) return;
     saveDraft(draftKey, form);
-  }, [draftKey, form]);
+  }, [draftKey, editMode, form]);
 
   const toggleTopik = (topik: string) => {
     setForm((prev) => ({
@@ -178,10 +189,12 @@ export function Meja5Penyuluhan({
       const edukasiText = form.topik_edukasi.join(", ");
       const payload: Record<string, unknown> = {
         meja: 5,
+        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
         id_sasaran: item.id_sasaran,
-        tanggal,
+        tanggal: effectiveTanggal,
         posyandu,
         jenis_kunjungan: jenisKunjungan,
+        ...(editMode ? { status: "selesai" } : {}),
         edukasi: edukasiText,
         topik_edukasi: edukasiText,
         cara_edukasi: form.cara_edukasi,
@@ -189,7 +202,7 @@ export function Meja5Penyuluhan({
         pmt_jenis: form.pmt === "Ya" ? form.pmt_jenis.trim() : "",
         suplemen: form.suplemen.trim(),
         tindak_lanjut_rujuk: rujuk ? form.tindak_lanjut_rujuk.trim() : "",
-        jadwal_kembali: form.jadwal_kembali || addOneMonthISO(tanggal),
+        jadwal_kembali: form.jadwal_kembali.trim(),
         evaluasi_kesepakatan_lalu: kesepakatanLalu
           ? form.evaluasi_kesepakatan_lalu
           : "",
@@ -198,13 +211,16 @@ export function Meja5Penyuluhan({
       };
 
       const res = await simpanKunjunganApi(auth, payload);
-      clearDraft(draftKey);
+      if (!editMode) {
+        clearDraft(draftKey);
+      }
 
       const updated: KunjunganPosyandu = {
         ...item,
         ...res,
+        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
         id_sasaran: item.id_sasaran,
-        tanggal,
+        tanggal: effectiveTanggal,
         posyandu,
         status: "selesai",
         jenis_kunjungan: jenisKunjungan,
@@ -220,14 +236,19 @@ export function Meja5Penyuluhan({
         pmt_jenis: form.pmt === "Ya" ? form.pmt_jenis.trim() : "",
         suplemen: form.suplemen.trim(),
         tindak_lanjut_rujuk: rujuk ? form.tindak_lanjut_rujuk.trim() : "",
-        jadwal_kembali: form.jadwal_kembali || addOneMonthISO(tanggal),
+        jadwal_kembali: form.jadwal_kembali.trim(),
         evaluasi_kesepakatan_lalu: form.evaluasi_kesepakatan_lalu,
         kesepakatan: form.kesepakatan.trim(),
         keterangan: form.keterangan.trim(),
       };
 
       onSaved(updated);
-      onToast("success", `Pelayanan ${item.nama || "sasaran"} selesai.`);
+      onToast(
+        "success",
+        editMode
+          ? `Perubahan kunjungan ${item.nama || "sasaran"} tersimpan. Status tetap Selesai.`
+          : `Pelayanan ${item.nama || "sasaran"} selesai.`
+      );
     } catch (err) {
       if (isStatusConflictError(err)) {
         const conflictMsg = formatStatusConflictMessage(err);
@@ -258,7 +279,7 @@ export function Meja5Penyuluhan({
           className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] disabled:opacity-60 sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
         >
           <ArrowLeft className="h-4 w-4" />
-          <span>Kembali ke Antrian</span>
+          <span>{editMode ? "Kembali ke Selesai" : "Kembali ke Antrian"}</span>
         </button>
         <div className="flex flex-wrap items-center gap-1.5">
           <h2 className="text-[17px] font-bold leading-snug text-[#12332D] sm:text-lg break-words">
@@ -471,7 +492,7 @@ export function Meja5Penyuluhan({
           <div>
             <label className="mb-[6px] flex items-center gap-1.5 text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
               <CalendarClock className="h-4 w-4 shrink-0 text-[#0F766E] sm:h-3.5 sm:w-3.5" />
-              <span>Jadwal Kembali (otomatis 1 bulan)</span>
+              <span>Jadwal Kembali (opsional)</span>
             </label>
             <input
               type="date"
@@ -563,8 +584,12 @@ export function Meja5Penyuluhan({
           </>
         ) : (
           <>
-            <CheckCircle2 className="h-4 w-4" />
-            <span>Selesai Pelayanan</span>
+            {editMode ? (
+              <Save className="h-4 w-4" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4" />
+            )}
+            <span>{editMode ? "Simpan Perubahan" : "Selesai Pelayanan"}</span>
           </>
         )}
       </button>

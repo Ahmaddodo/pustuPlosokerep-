@@ -9,6 +9,7 @@ import {
   HeartHandshake,
   Loader2,
   Lock,
+  Pencil,
   RefreshCw,
   X,
 } from "lucide-react";
@@ -32,6 +33,7 @@ import {
   getActiveLocksStorageKey,
   getAlasanRujuk,
   getKelompokUsia,
+  getKunjunganTanggal,
   getOrCreateTabSessionId,
   getPosyanduRoleLabel,
   getQueueItemProcessingInfo,
@@ -184,6 +186,9 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   const [isMeja1FormOpen, setIsMeja1FormOpen] = useState(false);
   const [viewSelesaiItem, setViewSelesaiItem] =
     useState<KunjunganPosyandu | null>(null);
+  const [editingSelesaiItem, setEditingSelesaiItem] =
+    useState<KunjunganPosyandu | null>(null);
+  const [editingSelesaiMeja, setEditingSelesaiMeja] = useState<2 | 4 | 5>(2);
   const [showSelesaiList, setShowSelesaiList] = useState(true);
   const [localLocks, setLocalLocks] = useState<Record<string, ActivePatientLock>>(
     () => readLocalActivePatientLocks()
@@ -202,6 +207,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   );
 
   const isAnyFormOpen =
+    editingSelesaiItem !== null ||
     (activeTab === 1 && isMeja1FormOpen) ||
     (activeTab !== 1 && selectedItem !== null);
 
@@ -269,12 +275,14 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   // Daftar sasaran diambil sekali per posyandu
   useEffect(() => {
     setSelectedItem(null);
+    setEditingSelesaiItem(null);
     loadSasaran();
   }, [loadSasaran]);
 
   // Antrian diambil saat posyandu & tanggal berubah
   useEffect(() => {
     setSelectedItem(null);
+    setEditingSelesaiItem(null);
     void loadAntrian({ silent: false });
   }, [loadAntrian]);
 
@@ -351,17 +359,22 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   }, [selectedItem, activeTab, posyandu, tanggal, auth.nama, auth.username]);
 
   const registeredIdsToday = useMemo(() => {
+    const targetDate = normalizeDateInput(tanggal);
     const ids = new Set<string>();
+    if (!targetDate) return ids;
     for (const r of [
       ...antrian.meja2,
       ...antrian.meja4,
       ...antrian.meja5,
       ...antrian.selesai,
     ]) {
-      if (r.id_sasaran) ids.add(String(r.id_sasaran));
+      if (!r?.id_sasaran) continue;
+      if (getKunjunganTanggal(r) === targetDate) {
+        ids.add(String(r.id_sasaran).trim());
+      }
     }
     return ids;
-  }, [antrian]);
+  }, [antrian, tanggal]);
 
   const handleDateChange = (nextDate: string) => {
     const normalized = normalizeDateInput(nextDate);
@@ -378,14 +391,27 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
 
   // Setelah simpan meja berhasil, perbarui state & langsung muat ulang antrian dari server
   const handleRegisteredToMeja2 = (kunjungan: KunjunganPosyandu) => {
+    const targetDate = normalizeDateInput(tanggal);
     setAntrian((prev) => {
-      const id = String(kunjungan.id_sasaran);
-      // Jika sudah ada di meja4/meja5/selesai hari ini, jangan duplikat ke meja2
-      const alreadyAdvanced =
-        prev.meja4.some((r) => String(r.id_sasaran) === id) ||
-        prev.meja5.some((r) => String(r.id_sasaran) === id) ||
-        prev.selesai.some((r) => String(r.id_sasaran) === id);
-      if (alreadyAdvanced) return prev;
+      const id = String(kunjungan.id_sasaran).trim();
+      // Jika sudah ada di meja4/meja5/selesai pada tanggal pelayanan yang sama, jangan duplikat ke meja2
+      const alreadyAdvancedSameDay =
+        prev.meja4.some(
+          (r) =>
+            String(r.id_sasaran).trim() === id &&
+            getKunjunganTanggal(r) === targetDate
+        ) ||
+        prev.meja5.some(
+          (r) =>
+            String(r.id_sasaran).trim() === id &&
+            getKunjunganTanggal(r) === targetDate
+        ) ||
+        prev.selesai.some(
+          (r) =>
+            String(r.id_sasaran).trim() === id &&
+            getKunjunganTanggal(r) === targetDate
+        );
+      if (alreadyAdvancedSameDay) return prev;
       return {
         ...prev,
         meja2: upsertBySasaran(prev.meja2, kunjungan),
@@ -424,6 +450,60 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
       selesai: upsertBySasaran(prev.selesai, updated),
     }));
     setSelectedItem(null);
+    void loadAntrian({ silent: true });
+  };
+
+  const handleOpenEditSelesai = (item: KunjunganPosyandu) => {
+    setViewSelesaiItem(null);
+    setSelectedItem(null);
+    setEditingSelesaiMeja(2);
+    setEditingSelesaiItem(item);
+  };
+
+  const handleSelesaiEdited = (updated: KunjunganPosyandu) => {
+    const original = editingSelesaiItem;
+    const lockedIdKunjungan = String(
+      original?.id_kunjungan || updated.id_kunjungan || ""
+    ).trim();
+    const lockedTanggal =
+      (original ? getKunjunganTanggal(original) : "") ||
+      getKunjunganTanggal(updated) ||
+      tanggal;
+    const lockedJenis: "Baru" | "Lama" =
+      String((original || updated).jenis_kunjungan || "")
+        .trim()
+        .toLowerCase() === "lama"
+        ? "Lama"
+        : "Baru";
+    const merged: KunjunganPosyandu = {
+      ...original,
+      ...updated,
+      ...(lockedIdKunjungan ? { id_kunjungan: lockedIdKunjungan } : {}),
+      id_sasaran: original?.id_sasaran ?? updated.id_sasaran,
+      tanggal: lockedTanggal,
+      jenis_kunjungan: lockedJenis,
+      status: "selesai",
+    };
+
+    setAntrian((prev) => {
+      const targetSasaranId = String(merged.id_sasaran || "").trim();
+      const idx = prev.selesai.findIndex((r) => {
+        const ridK = String(r.id_kunjungan || "").trim();
+        if (lockedIdKunjungan && ridK) {
+          return ridK === lockedIdKunjungan;
+        }
+        return String(r.id_sasaran || "").trim() === targetSasaranId;
+      });
+      const nextSelesai =
+        idx >= 0
+          ? prev.selesai.map((r, i) => (i === idx ? { ...r, ...merged } : r))
+          : [merged, ...prev.selesai];
+      return {
+        ...prev,
+        selesai: nextSelesai,
+      };
+    });
+    setEditingSelesaiItem(null);
     void loadAntrian({ silent: true });
   };
 
@@ -686,6 +766,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
               onClick={() => {
                 setActiveTab(tab.id);
                 setSelectedItem(null);
+                setEditingSelesaiItem(null);
               }}
               className={`relative flex min-h-[56px] flex-col items-center justify-center rounded-xl border px-0.5 py-1.5 text-center transition-colors sm:min-h-12 sm:px-1 ${
                 active
@@ -734,8 +815,103 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
         })}
       </nav>
 
-      {/* Isi Tab Aktif */}
-      {activeTab === 1 ? (
+      {/* Isi Tab Aktif atau Form Edit Kunjungan Selesai */}
+      {editingSelesaiItem ? (
+        <div className="space-y-3">
+          <div className="rounded-2xl border border-[#0F766E]/30 bg-[#F2FBF8] p-[14px] sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[#0F766E] px-2 py-0.5 text-[12px] font-bold text-white sm:text-[11px]">
+                    <Pencil className="h-3 w-3" />
+                    <span>Edit Kunjungan Selesai</span>
+                  </span>
+                  <JenisBadge jenis={editingSelesaiItem.jenis_kunjungan} />
+                </div>
+                <p className="mt-1 text-[13px] font-medium text-[#1E3B36] sm:text-xs">
+                  {editingSelesaiItem.nama || editingSelesaiItem.id_sasaran} ·{" "}
+                  {formatTanggalID(getKunjunganTanggal(editingSelesaiItem) || tanggal)} ·
+                  Status tetap Selesai &amp; jenis kunjungan tidak berubah
+                </p>
+              </div>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 2, label: "Meja 2 · Ukur" },
+                  { id: 4, label: "Meja 4 · Layanan" },
+                  { id: 5, label: "Meja 5 · Edukasi" },
+                ] as const
+              ).map((m) => {
+                const active = editingSelesaiMeja === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setEditingSelesaiMeja(m.id)}
+                    className={`min-h-[44px] rounded-xl border px-2 py-1.5 text-[13px] font-bold transition-colors sm:min-h-10 sm:text-xs ${
+                      active
+                        ? "border-[#0F766E] bg-[#0F766E] text-white"
+                        : "border-[#CBE5DF] bg-white text-[#0D6B5F] hover:bg-[#E6F5F1]"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {editingSelesaiMeja === 2 ? (
+            <Meja2Pengukuran
+              key={`edit-m2-${editingSelesaiItem.id_kunjungan || editingSelesaiItem.id_sasaran}`}
+              auth={auth}
+              posyandu={posyandu}
+              tanggal={getKunjunganTanggal(editingSelesaiItem) || tanggal}
+              item={editingSelesaiItem}
+              sasaranMaster={
+                sasaranById.get(String(editingSelesaiItem.id_sasaran || "").trim()) ??
+                null
+              }
+              onCancel={() => setEditingSelesaiItem(null)}
+              onSaved={handleSelesaiEdited}
+              onConflict={reloadAntrianSilent}
+              onToast={onToast}
+              editMode
+            />
+          ) : editingSelesaiMeja === 4 ? (
+            <Meja4Pelayanan
+              key={`edit-m4-${editingSelesaiItem.id_kunjungan || editingSelesaiItem.id_sasaran}`}
+              auth={auth}
+              posyandu={posyandu}
+              tanggal={getKunjunganTanggal(editingSelesaiItem) || tanggal}
+              item={editingSelesaiItem}
+              sasaranMaster={
+                sasaranById.get(String(editingSelesaiItem.id_sasaran || "").trim()) ??
+                null
+              }
+              onCancel={() => setEditingSelesaiItem(null)}
+              onSaved={handleSelesaiEdited}
+              onConflict={reloadAntrianSilent}
+              onToast={onToast}
+              editMode
+            />
+          ) : (
+            <Meja5Penyuluhan
+              key={`edit-m5-${editingSelesaiItem.id_kunjungan || editingSelesaiItem.id_sasaran}`}
+              auth={auth}
+              posyandu={posyandu}
+              tanggal={getKunjunganTanggal(editingSelesaiItem) || tanggal}
+              item={editingSelesaiItem}
+              onCancel={() => setEditingSelesaiItem(null)}
+              onSaved={handleSelesaiEdited}
+              onConflict={reloadAntrianSilent}
+              onToast={onToast}
+              editMode
+            />
+          )}
+        </div>
+      ) : activeTab === 1 ? (
         <Meja1Pendaftaran
           auth={auth}
           posyandu={posyandu}
@@ -912,7 +1088,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
       )}
 
       {/* Daftar Selesai Hari Ini */}
-      {!selectedItem ? (
+      {!selectedItem && !editingSelesaiItem ? (
         <section className="rounded-2xl border border-[#CBE5DF] bg-[#F5FBF9] p-[14px] sm:p-4">
           <button
             type="button"
@@ -946,33 +1122,46 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                   const rujuk = isItemRujuk(enrichedItem);
                   const idK = String(raw.id_kunjungan || "");
                   return (
-                    <button
+                    <div
                       key={idK || raw.id_sasaran}
-                      type="button"
-                      onClick={() => setViewSelesaiItem(enrichedItem)}
-                      className="flex min-h-[56px] w-full flex-col items-start rounded-xl border border-[#DCE8E4] bg-white p-[14px] text-left transition-colors hover:border-[#0F766E] sm:min-h-0 sm:p-3"
+                      className="flex min-h-[56px] w-full items-center justify-between gap-2.5 rounded-xl border border-[#DCE8E4] bg-white p-[14px] transition-colors hover:border-[#0F766E] sm:min-h-0 sm:p-3"
                     >
-                      <div className="flex w-full flex-wrap items-center gap-1.5">
-                        <span className="text-[16px] font-bold leading-snug text-[#12332D] break-words sm:text-sm">
-                          {displayName}
-                        </span>
-                        <JenisBadge jenis={enrichedItem.jenis_kunjungan} />
-                        {rujuk ? (
-                          <span className="rounded-md bg-[#FDECEE] px-1.5 py-0.5 text-[13px] font-bold text-[#B4233D] sm:text-[10px]">
-                            Dirujuk
+                      <button
+                        type="button"
+                        onClick={() => setViewSelesaiItem(enrichedItem)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="flex w-full flex-wrap items-center gap-1.5">
+                          <span className="text-[16px] font-bold leading-snug text-[#12332D] break-words sm:text-sm">
+                            {displayName}
                           </span>
+                          <JenisBadge jenis={enrichedItem.jenis_kunjungan} />
+                          {rujuk ? (
+                            <span className="rounded-md bg-[#FDECEE] px-1.5 py-0.5 text-[13px] font-bold text-[#B4233D] sm:text-[10px]">
+                              Dirujuk
+                            </span>
+                          ) : null}
+                        </div>
+                        {umurKlusterText ? (
+                          <p className="mt-0.5 text-[13px] font-medium text-[#3D5550] sm:text-xs">
+                            {umurKlusterText}
+                          </p>
                         ) : null}
-                      </div>
-                      {umurKlusterText ? (
-                        <p className="mt-0.5 text-[13px] font-medium text-[#3D5550] sm:text-xs">
-                          {umurKlusterText}
+                        <p className="mt-0.5 text-[13px] text-[#546B66] sm:text-xs">
+                          TD {raw.sistol || "-"}/{raw.diastol || "-"} · BB{" "}
+                          {raw.bb || "-"} kg · GDS {raw.gds || "-"}
                         </p>
-                      ) : null}
-                      <p className="mt-0.5 text-[13px] text-[#546B66] sm:text-xs">
-                        TD {raw.sistol || "-"}/{raw.diastol || "-"} · BB{" "}
-                        {raw.bb || "-"} kg · GDS {raw.gds || "-"}
-                      </p>
-                    </button>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditSelesai(enrichedItem)}
+                        aria-label={`Edit kunjungan ${displayName}`}
+                        className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[#0F766E]/30 bg-[#F2FBF8] px-3.5 text-[14px] font-bold text-[#0F766E] transition-colors hover:bg-[#E1F4EF] sm:min-h-9 sm:px-3 sm:text-xs"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span>Edit</span>
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -1024,13 +1213,23 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                 ) : null}
               </div>
             ) : null}
-            <button
-              type="button"
-              onClick={() => setViewSelesaiItem(null)}
-              className="mt-4 flex h-[52px] w-full items-center justify-center rounded-xl bg-[#0F766E] text-[16px] font-bold text-white sm:h-11 sm:text-sm"
-            >
-              Tutup
-            </button>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleOpenEditSelesai(viewSelesaiDisplay.enrichedItem)}
+                className="flex h-[52px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#0F766E] bg-[#F2FBF8] text-[16px] font-bold text-[#0F766E] transition-colors hover:bg-[#E1F4EF] sm:h-11 sm:text-sm"
+              >
+                <Pencil className="h-4 w-4" />
+                <span>Edit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewSelesaiItem(null)}
+                className="flex h-[52px] w-full items-center justify-center rounded-xl bg-[#0F766E] text-[16px] font-bold text-white sm:h-11 sm:text-sm"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

@@ -192,6 +192,32 @@ export function getTodayISO(refDate: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getKunjunganTanggal(
+  item:
+    | (Pick<KunjunganPosyandu, "tanggal"> & { tanggal_pelayanan?: string })
+    | null
+    | undefined
+): string {
+  if (!item) return "";
+  return normalizeDateInput(item.tanggal_pelayanan || item.tanggal);
+}
+
+export function hasKunjunganPadaTanggal(
+  idSasaran: string | number | null | undefined,
+  kunjunganList: KunjunganPosyandu[],
+  tanggalPelayanan: string
+): boolean {
+  const sid = String(idSasaran ?? "").trim();
+  const target = normalizeDateInput(tanggalPelayanan);
+  if (!sid || !target || !/^\d{4}-\d{2}-\d{2}$/.test(target)) return false;
+  return kunjunganList.some((r) => {
+    if (!r) return false;
+    const rowSid = String(r.id_sasaran ?? "").trim();
+    if (rowSid !== sid) return false;
+    return getKunjunganTanggal(r) === target;
+  });
+}
+
 export function filterSelesaiByTanggal(
   list: KunjunganPosyandu[],
   tanggalPelayanan: string
@@ -200,8 +226,7 @@ export function filterSelesaiByTanggal(
   if (!target || !/^\d{4}-\d{2}-\d{2}$/.test(target)) return [];
   return list.filter((item) => {
     if (!item) return false;
-    const rowDate = normalizeDateInput(item.tanggal);
-    return rowDate === target;
+    return getKunjunganTanggal(item) === target;
   });
 }
 
@@ -501,11 +526,18 @@ export function getAlasanRujuk(item: KunjunganPosyandu | null | undefined): stri
  * dan TIDAK menghitung kunjungan hari ini / id_kunjungan yang sedang diedit.
  */
 export function filterRiwayatSebelumnya(
-  item: Pick<KunjunganPosyandu, "id_sasaran" | "id_kunjungan" | "tanggal"> | null | undefined,
+  item:
+    | (Pick<KunjunganPosyandu, "id_sasaran" | "id_kunjungan" | "tanggal"> & {
+        tanggal_pelayanan?: string;
+      })
+    | null
+    | undefined,
   riwayatList: KunjunganPosyandu[],
   tanggalPelayanan?: string
 ): KunjunganPosyandu[] {
-  const refDate = normalizeDateInput(tanggalPelayanan || item?.tanggal);
+  const refDate = normalizeDateInput(
+    tanggalPelayanan || getKunjunganTanggal(item)
+  );
   const currentId = String(item?.id_kunjungan || "").trim();
   const currentSasaranId = String(item?.id_sasaran || "").trim();
 
@@ -519,7 +551,7 @@ export function filterRiwayatSebelumnya(
       return false;
     }
 
-    const rowDate = normalizeDateInput(r.tanggal);
+    const rowDate = getKunjunganTanggal(r);
     if (!refDate) return true;
     if (!rowDate || !/^\d{4}-\d{2}-\d{2}$/.test(rowDate)) return false;
     // Hanya kunjungan sebelum tanggal pelayanan (hari ini & masa depan dikecualikan)
@@ -528,23 +560,30 @@ export function filterRiwayatSebelumnya(
 }
 
 /**
- * Aturan jenis kunjungan:
- * - "Baru" jika belum ada kunjungan SEBELUM tanggal pelayanan pada TAHUN yang sama.
- * - "Lama" jika sudah ada minimal 1 kunjungan sebelumnya pada tahun yang sama.
+ * Aturan jenis kunjungan (berlaku sama untuk semua kluster, dihitung per sasaran):
+ * - "Baru" jika belum ada kunjungan lain SEBELUM tanggal pelayanan pada TAHUN yang sama.
+ * - "Lama" jika sudah ada minimal 1 kunjungan lain sebelumnya pada tahun yang sama.
  */
 export function tentukanJenisKunjungan(
-  item: Pick<KunjunganPosyandu, "id_sasaran" | "id_kunjungan" | "tanggal"> | null | undefined,
+  item:
+    | (Pick<KunjunganPosyandu, "id_sasaran" | "id_kunjungan" | "tanggal"> & {
+        tanggal_pelayanan?: string;
+      })
+    | null
+    | undefined,
   riwayatList: KunjunganPosyandu[],
   tanggalPelayanan?: string
 ): "Baru" | "Lama" {
-  const refDate = normalizeDateInput(tanggalPelayanan || item?.tanggal);
+  const refDate = normalizeDateInput(
+    tanggalPelayanan || getKunjunganTanggal(item)
+  );
   if (!refDate || !/^\d{4}-\d{2}-\d{2}$/.test(refDate)) {
     return "Baru";
   }
   const refYear = refDate.slice(0, 4);
   const previousVisits = filterRiwayatSebelumnya(item, riwayatList, refDate);
   const hasPreviousSameYear = previousVisits.some((r) => {
-    const rowDate = normalizeDateInput(r.tanggal);
+    const rowDate = getKunjunganTanggal(r);
     return /^\d{4}-\d{2}-\d{2}$/.test(rowDate) && rowDate.slice(0, 4) === refYear;
   });
   return hasPreviousSameYear ? "Lama" : "Baru";

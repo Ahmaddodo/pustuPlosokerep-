@@ -26,6 +26,7 @@ import {
   FAKTOR_RISIKO_OPTIONS,
   formatStatusConflictMessage,
   getDraftKey,
+  getKunjunganTanggal,
   isExplicitRujukValue,
   isItemRujuk,
   isStatusConflictError,
@@ -46,6 +47,7 @@ import {
   toYaTidak,
 } from "../../utils/posyandu";
 import { Meja3Ringkasan } from "./Meja3Ringkasan";
+import { Meja4RiwayatPanels } from "./Meja4RiwayatPanels";
 import {
   AccordionSection,
   JenisBadge,
@@ -66,6 +68,7 @@ interface Meja4PelayananProps {
   onSaved: (updated: KunjunganPosyandu) => void;
   onConflict?: () => void;
   onToast: (type: "success" | "error", text: string) => void;
+  editMode?: boolean;
 }
 
 interface Meja4FormState {
@@ -86,6 +89,8 @@ interface Meja4FormState {
   tbc: TbcData;
   skilas: SkilasData;
   aks: AksData;
+  // Diagnosis hasil pemeriksaan (wajib di Meja 4)
+  diagnosis_meja4: string;
   // Konsultasi & rujuk manual (khususnya Lama, juga tersedia di Baru)
   keluhan: string;
   penilaian: string;
@@ -93,6 +98,18 @@ interface Meja4FormState {
   rujuk_manual: YaTidak;
   alasan_rujuk_manual: string;
 }
+
+const DIAGNOSIS_QUICK_OPTIONS = [
+  "Normal",
+  "Hipertensi",
+  "Diabetes Melitus",
+  "Obesitas",
+  "Kurus",
+  "Anemia",
+  "Suspek TB",
+  "Hiperkolesterol",
+  "Asam Urat Tinggi",
+] as const;
 
 const EMPTY_SKILAS: SkilasData = {
   orientasi_waktu_tempat: "",
@@ -132,7 +149,11 @@ export function Meja4Pelayanan({
   onSaved,
   onConflict,
   onToast,
+  editMode = false,
 }: Meja4PelayananProps) {
+  const effectiveTanggal = editMode
+    ? getKunjunganTanggal(item) || tanggal
+    : tanggal;
   const umur = Number(item.umur);
   const umurValid = Number.isFinite(umur) ? umur : null;
   const isLansia =
@@ -202,24 +223,30 @@ export function Meja4Pelayanan({
   };
 
   const jenisKunjungan: "Baru" | "Lama" = useMemo(() => {
+    if (editMode) {
+      return String(item.jenis_kunjungan || "").trim().toLowerCase() === "lama"
+        ? "Lama"
+        : "Baru";
+    }
     if (riwayatLoaded || riwayat.length > 0) {
-      return tentukanJenisKunjungan(item, riwayat, tanggal);
+      return tentukanJenisKunjungan(item, riwayat, effectiveTanggal);
     }
     return String(item.jenis_kunjungan || "").trim().toLowerCase() === "lama"
       ? "Lama"
       : "Baru";
-  }, [item, riwayat, riwayatLoaded, tanggal]);
+  }, [editMode, item, riwayat, riwayatLoaded, effectiveTanggal]);
   const isLama = jenisKunjungan === "Lama";
   const showPuma = !isLama && umurValid !== null && umurValid >= 40 && isYaValue(item.merokok);
 
-  const draftKey = getDraftKey(posyandu, tanggal, 4, String(item.id_sasaran));
+  const draftKey = getDraftKey(posyandu, effectiveTanggal, 4, String(item.id_sasaran));
 
   const [form, setForm] = useState<Meja4FormState>(() => {
-    const saved = loadDraft<Meja4FormState>(draftKey);
+    const saved = editMode ? null : loadDraft<Meja4FormState>(draftKey);
     if (saved) {
       const savedRujuk = isExplicitRujukValue(saved.rujuk_manual) ? "Ya" : "Tidak";
       return {
         ...saved,
+        diagnosis_meja4: String(saved.diagnosis_meja4 ?? item.diagnosis_meja4 ?? ""),
         rujuk_manual: savedRujuk,
         alasan_rujuk_manual:
           savedRujuk === "Ya" ? String(saved.alasan_rujuk_manual || "") : "",
@@ -267,6 +294,7 @@ export function Meja4Pelayanan({
         ...EMPTY_AKS,
         ...(det.aks as Partial<AksData>),
       },
+      diagnosis_meja4: String(item.diagnosis_meja4 ?? ""),
       keluhan: String(item.keluhan || ""),
       penilaian: String(item.penilaian || ""),
       hasil_konsultasi: String(item.hasil_konsultasi || ""),
@@ -281,11 +309,31 @@ export function Meja4Pelayanan({
   const [saving, setSaving] = useState(false);
   const [hasConflict, setHasConflict] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [diagnosisError, setDiagnosisError] = useState<string | null>(null);
+  const [konsultasiOpen, setKonsultasiOpen] = useState<boolean>(isLama);
   const savingRef = useRef(false);
+  const diagnosisInputRef = useRef<HTMLInputElement>(null);
+  const pendingFocusDiagnosisRef = useRef(false);
 
   useEffect(() => {
+    if (isLama) setKonsultasiOpen(true);
+  }, [isLama]);
+
+  useEffect(() => {
+    if (konsultasiOpen && pendingFocusDiagnosisRef.current) {
+      pendingFocusDiagnosisRef.current = false;
+      diagnosisInputRef.current?.focus();
+      diagnosisInputRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  }, [konsultasiOpen]);
+
+  useEffect(() => {
+    if (editMode) return;
     saveDraft(draftKey, form);
-  }, [draftKey, form]);
+  }, [draftKey, editMode, form]);
 
   const gdsPrev = useMemo(() => previewGDS(form.gds), [form.gds]);
   const kolPrev = useMemo(() => previewKolesterol(form.kolesterol), [form.kolesterol]);
@@ -310,10 +358,61 @@ export function Meja4Pelayanan({
     }));
   };
 
+  const selectedDiagnosisTokens = useMemo(
+    () =>
+      form.diagnosis_meja4
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    [form.diagnosis_meja4]
+  );
+
+  const handleToggleDiagnosisChip = (option: string) => {
+    setDiagnosisError(null);
+    setForm((prev) => {
+      const tokens = prev.diagnosis_meja4
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const lowerOpt = option.toLowerCase();
+      const existsIdx = tokens.findIndex((t) => t.toLowerCase() === lowerOpt);
+      let nextTokens: string[];
+      if (existsIdx >= 0) {
+        nextTokens = tokens.filter((_, idx) => idx !== existsIdx);
+      } else if (lowerOpt === "normal") {
+        nextTokens = ["Normal"];
+      } else {
+        nextTokens = [
+          ...tokens.filter((t) => t.toLowerCase() !== "normal"),
+          option,
+        ];
+      }
+      return { ...prev, diagnosis_meja4: nextTokens.join(", ") };
+    });
+  };
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (savingRef.current || hasConflict) return;
     setErrorMsg(null);
+    setDiagnosisError(null);
+
+    if (!form.diagnosis_meja4.trim()) {
+      const msg = "Diagnosis hasil pemeriksaan wajib diisi.";
+      setDiagnosisError(msg);
+      setErrorMsg(msg);
+      if (!konsultasiOpen) {
+        pendingFocusDiagnosisRef.current = true;
+        setKonsultasiOpen(true);
+      } else {
+        diagnosisInputRef.current?.focus();
+        diagnosisInputRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }
+      return;
+    }
 
     if (form.rujuk_manual === "Ya" && !form.alasan_rujuk_manual.trim()) {
       setErrorMsg("Isi alasan rujuk manual terlebih dahulu.");
@@ -333,15 +432,18 @@ export function Meja4Pelayanan({
 
       const payload: Record<string, unknown> = {
         meja: 4,
+        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
         id_sasaran: item.id_sasaran,
-        tanggal,
+        tanggal: effectiveTanggal,
         posyandu,
         jenis_kunjungan: jenisKunjungan,
+        ...(editMode ? { status: "selesai" } : {}),
         // Laboratorium
         gds: form.gds === "" ? "" : Number(form.gds),
         kolesterol: form.kolesterol === "" ? "" : Number(form.kolesterol),
         asam_urat: form.asam_urat === "" ? "" : Number(form.asam_urat),
-        // Konsultasi & rujuk manual (eksplisit)
+        // Diagnosis & konsultasi & rujuk manual (eksplisit)
+        diagnosis_meja4: form.diagnosis_meja4.trim(),
         keluhan: form.keluhan.trim(),
         penilaian: form.penilaian.trim(),
         hasil_konsultasi: form.hasil_konsultasi.trim(),
@@ -369,18 +471,23 @@ export function Meja4Pelayanan({
       }
 
       const res = await simpanKunjunganApi(auth, payload);
-      clearDraft(draftKey);
+      if (!editMode) {
+        clearDraft(draftKey);
+      }
 
       const updated: KunjunganPosyandu = {
         ...item,
         ...res,
+        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
         id_sasaran: item.id_sasaran,
-        tanggal,
+        tanggal: effectiveTanggal,
         posyandu,
         jenis_kunjungan: jenisKunjungan,
+        ...(editMode ? { status: "selesai" } : {}),
         gds: payload.gds as number | string,
         kolesterol: payload.kolesterol as number | string,
         asam_urat: payload.asam_urat as number | string,
+        diagnosis_meja4: payload.diagnosis_meja4 as string,
         keluhan: payload.keluhan as string,
         penilaian: payload.penilaian as string,
         hasil_konsultasi: payload.hasil_konsultasi as string,
@@ -388,13 +495,26 @@ export function Meja4Pelayanan({
         alasan_rujuk: alasanFinal,
         rujuk_manual: isRujukManual ? "Ya" : "Tidak",
         alasan_rujuk_manual: alasanFinal,
+        ...(!isLama
+          ? {
+              kontrasepsi: payload.kontrasepsi as string,
+              faktor_risiko: payload.faktor_risiko as string,
+              mata_kanan: payload.mata_kanan as NormalGangguan,
+              mata_kiri: payload.mata_kiri as NormalGangguan,
+              telinga_kanan: payload.telinga_kanan as NormalGangguan,
+              telinga_kiri: payload.telinga_kiri as NormalGangguan,
+              detail: payload.detail as KunjunganPosyandu["detail"],
+            }
+          : {}),
         riwayat_sasaran: res?.riwayat_sasaran ?? riwayat,
       };
 
       onSaved(updated);
       onToast(
         "success",
-        `Pelayanan Meja 4 ${item.nama || "sasaran"} tersimpan. Lanjut ke Meja 5.`
+        editMode
+          ? `Perubahan kunjungan ${item.nama || "sasaran"} tersimpan. Status tetap Selesai.`
+          : `Pelayanan Meja 4 ${item.nama || "sasaran"} tersimpan. Lanjut ke Meja 5.`
       );
     } catch (err) {
       if (isStatusConflictError(err)) {
@@ -428,7 +548,7 @@ export function Meja4Pelayanan({
             className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] disabled:opacity-60 sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>Kembali ke Antrian</span>
+            <span>{editMode ? "Kembali ke Selesai" : "Kembali ke Antrian"}</span>
           </button>
           <button
             type="button"
@@ -453,6 +573,16 @@ export function Meja4Pelayanan({
             : "Kunjungan Baru (Skrining lengkap tahunan, lab & keputusan rujuk)"}
         </p>
       </div>
+
+      {/* Panel baca-saja: Profil Penyakit & Riwayat Pemeriksaan Sebelumnya */}
+      <Meja4RiwayatPanels
+        item={item}
+        sasaranMaster={sasaranMaster}
+        tanggal={effectiveTanggal}
+        riwayat={riwayat}
+        loading={loadingRiwayat}
+        errorMsg={riwayatError}
+      />
 
       {/* Meja 3 otomatis: ringkasan + riwayat */}
       <Meja3Ringkasan
@@ -905,7 +1035,8 @@ export function Meja4Pelayanan({
       <AccordionSection
         title="Konsultasi Keluhan & Keputusan Rujuk"
         subtitle="Rujukan ditetapkan hanya di Meja 4"
-        defaultOpen={isLama}
+        open={konsultasiOpen}
+        onOpenChange={setKonsultasiOpen}
       >
         <div className="space-y-[14px] sm:space-y-3">
           <div>
@@ -947,6 +1078,63 @@ export function Meja4Pelayanan({
               placeholder="Rencana terapi, anjuran kontrol, atau edukasi khusus"
               className="box-border min-h-[88px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:min-h-0 sm:px-3 sm:py-2 sm:text-sm"
             />
+          </div>
+
+          {/* Diagnosis Hasil Pemeriksaan (wajib diisi sebelum lanjut Meja 5) */}
+          <div className="border-t border-[#EFEAE0] pt-[14px] sm:pt-3">
+            <label
+              htmlFor="diagnosis-meja4-input"
+              className="mb-[6px] block text-[15px] font-bold text-[#12332D] sm:mb-1.5 sm:text-sm"
+            >
+              Diagnosis Hasil Pemeriksaan <span className="text-[#C62839]">*</span>
+            </label>
+            <input
+              id="diagnosis-meja4-input"
+              ref={diagnosisInputRef}
+              type="text"
+              value={form.diagnosis_meja4}
+              onChange={(e) => {
+                if (diagnosisError) setDiagnosisError(null);
+                setForm({ ...form, diagnosis_meja4: e.target.value });
+              }}
+              placeholder="Contoh: Hipertensi, Obesitas (pisah koma bila lebih dari satu)"
+              aria-invalid={Boolean(diagnosisError)}
+              className={`box-border h-[52px] w-full max-w-full rounded-xl border px-[14px] py-[12px] text-[16px] font-medium focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm ${
+                diagnosisError
+                  ? "border-[#C62839] bg-[#FFF5F5] text-[#9E1C2B] focus:border-[#C62839]"
+                  : "border-[#D8D0C2] bg-[#FCFBF8] text-[#12332D] focus:border-[#0F766E] focus:bg-white"
+              }`}
+            />
+            {diagnosisError ? (
+              <p role="alert" className="mt-1.5 text-[13px] font-semibold text-[#C62839] sm:text-xs">
+                {diagnosisError}
+              </p>
+            ) : null}
+
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {DIAGNOSIS_QUICK_OPTIONS.map((option) => {
+                const active = selectedDiagnosisTokens.some(
+                  (t) => t.toLowerCase() === option.toLowerCase()
+                );
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => handleToggleDiagnosisChip(option)}
+                    className={`min-h-[38px] rounded-xl border px-3 py-1.5 text-[13px] font-bold transition-colors sm:min-h-8 sm:px-2.5 sm:py-1 sm:text-xs ${
+                      active
+                        ? "border-[#0F766E] bg-[#0F766E] text-white"
+                        : "border-[#CBE5DF] bg-[#F5FBF9] text-[#0D6B5F] hover:bg-[#E6F5F1]"
+                    }`}
+                  >
+                    {option}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-2 text-[12px] text-[#546B66] sm:text-[11px]">
+              Klik pilihan cepat untuk menambah/menggabungkan diagnosis, atau ketik langsung diagnosis lain dipisah koma.
+            </p>
           </div>
 
           <YaTidakToggle
@@ -995,7 +1183,11 @@ export function Meja4Pelayanan({
         ) : (
           <>
             <Save className="h-4 w-4" />
-            <span>Simpan Meja 4 &amp; Lanjut Meja 5</span>
+            <span>
+              {editMode
+                ? "Simpan Perubahan"
+                : "Simpan Meja 4 & Lanjut Meja 5"}
+            </span>
           </>
         )}
       </button>

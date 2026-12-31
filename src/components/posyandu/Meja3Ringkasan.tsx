@@ -1,9 +1,7 @@
-import { AlertTriangle, CheckCircle2, ClipboardList, Loader2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ClipboardList } from "lucide-react";
 import type { KunjunganPosyandu } from "../../posyanduTypes";
-import { formatTanggalID } from "../../utils/format";
 import {
   extractRiwayatList,
-  filterRiwayatSebelumnya,
   getAlasanRujuk,
   isItemRujuk,
   previewAsamUrat,
@@ -25,8 +23,7 @@ interface Meja3RingkasanProps {
 export function Meja3Ringkasan({
   item,
   riwayatOverride,
-  loadingRiwayat = false,
-  title = "Meja 3 · Ringkasan & Riwayat (Otomatis)",
+  title = "Meja 3 · Ringkasan (Otomatis)",
 }: Meja3RingkasanProps) {
   const imt = previewIMT(item.bb, item.tb);
   const td = previewTD(item.sistol, item.diastol);
@@ -37,7 +34,6 @@ export function Meja3Ringkasan({
   const alasanRujuk = getAlasanRujuk(item);
 
   const rawRiwayat = riwayatOverride ?? extractRiwayatList(item);
-  const riwayat = filterRiwayatSebelumnya(item, rawRiwayat, item.tanggal);
   const jenisKunjungan: "Baru" | "Lama" =
     riwayatOverride !== undefined || extractRiwayatList(item).length > 0
       ? tentukanJenisKunjungan(item, rawRiwayat, item.tanggal)
@@ -146,106 +142,6 @@ export function Meja3Ringkasan({
           ) : null}
         </div>
       ) : null}
-
-      {/* Riwayat kunjungan sebelumnya */}
-      <div className="mt-3 border-t border-[#D8EAE5] pt-3">
-        <p className="text-[15px] font-bold text-[#12332D] sm:text-xs">
-          Riwayat Kunjungan Sebelumnya
-        </p>
-        {loadingRiwayat ? (
-          <div className="mt-2 flex items-center gap-2 text-[13px] text-[#546B66] sm:text-xs">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            <span>Memuat riwayat kunjungan...</span>
-          </div>
-        ) : riwayat.length === 0 ? (
-          <p className="mt-1.5 text-[13px] text-[#546B66] sm:text-xs">
-            Belum ada riwayat kunjungan sebelumnya.
-          </p>
-        ) : (
-          <>
-            {/* Mobile: kartu ringkas */}
-            <div className="mt-2 space-y-2 sm:hidden">
-              {riwayat.slice(0, 6).map((r, idx) => {
-                const rRujuk = isItemRujuk(r);
-                return (
-                  <div
-                    key={r.id_kunjungan || `${r.tanggal}-${idx}`}
-                    className="rounded-xl border border-[#DCE8E4] bg-white p-3 text-[13px]"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[15px] font-bold text-[#12332D]">
-                        {formatTanggalID(r.tanggal)}
-                      </span>
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[13px] font-bold ${
-                          rRujuk
-                            ? "bg-[#FDECEE] text-[#B4233D]"
-                            : "bg-[#E7F5F1] text-[#0D6B5F]"
-                        }`}
-                      >
-                        {rRujuk ? "Rujuk" : "Tidak"}
-                      </span>
-                    </div>
-                    <div className="mt-1 grid grid-cols-3 gap-1 text-[13px] text-[#3D5550]">
-                      <span>BB: <strong className="font-mono">{r.bb || "-"}</strong></span>
-                      <span>TD: <strong className="font-mono">{r.sistol || "-"}/{r.diastol || "-"}</strong></span>
-                      <span>GDS: <strong className="font-mono">{r.gds || "-"}</strong></span>
-                    </div>
-                    {r.kesepakatan ? (
-                      <p className="mt-1 text-[13px] text-[#546B66] break-words">
-                        Kesepakatan: {r.kesepakatan}
-                      </p>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Desktop/Tablet: tabel */}
-            <div className="mt-2 hidden overflow-x-auto rounded-xl border border-[#DCE8E4] bg-white sm:block">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#EDF6F4] text-[#0E3F37]">
-                  <tr>
-                    <th className="px-3 py-2 font-bold">Tanggal</th>
-                    <th className="px-3 py-2 text-right font-bold">BB (kg)</th>
-                    <th className="px-3 py-2 text-center font-bold">TD</th>
-                    <th className="px-3 py-2 text-right font-bold">GDS</th>
-                    <th className="px-3 py-2 text-center font-bold">Rujuk</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#EFEAE0]">
-                  {riwayat.slice(0, 8).map((r, idx) => {
-                    const rRujuk = isItemRujuk(r);
-                    return (
-                      <tr key={r.id_kunjungan || `${r.tanggal}-${idx}`}>
-                        <td className="px-3 py-2 font-medium text-[#12332D]">
-                          {formatTanggalID(r.tanggal)}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono">{r.bb || "-"}</td>
-                        <td className="px-3 py-2 text-center font-mono">
-                          {r.sistol || "-"}/{r.diastol || "-"}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono">{r.gds || "-"}</td>
-                        <td className="px-3 py-2 text-center">
-                          <span
-                            className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${
-                              rRujuk
-                                ? "bg-[#FDECEE] text-[#B4233D]"
-                                : "bg-[#E7F5F1] text-[#0D6B5F]"
-                            }`}
-                          >
-                            {rRujuk ? "Rujuk" : "Tidak"}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </div>
     </div>
   );
 }

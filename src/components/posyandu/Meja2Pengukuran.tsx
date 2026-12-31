@@ -20,6 +20,7 @@ import {
   findLastPreviousTB,
   formatStatusConflictMessage,
   getDraftKey,
+  getKunjunganTanggal,
   isLingkarPerutBerisiko,
   isStatusConflictError,
   loadDraft,
@@ -43,6 +44,7 @@ interface Meja2PengukuranProps {
   onSaved: (updated: KunjunganPosyandu) => void;
   onConflict?: () => void;
   onToast: (type: "success" | "error", text: string) => void;
+  editMode?: boolean;
 }
 
 interface Meja2FormState {
@@ -65,14 +67,22 @@ export function Meja2Pengukuran({
   onSaved,
   onConflict,
   onToast,
+  editMode = false,
 }: Meja2PengukuranProps) {
-  const draftKey = getDraftKey(posyandu, tanggal, 2, String(item.id_sasaran));
+  const effectiveTanggal = editMode
+    ? getKunjunganTanggal(item) || tanggal
+    : tanggal;
+  const draftKey = getDraftKey(posyandu, effectiveTanggal, 2, String(item.id_sasaran));
 
-  const initialDraft = useMemo(() => loadDraft<Meja2FormState>(draftKey), [draftKey]);
+  const initialDraft = useMemo(
+    () => (editMode ? null : loadDraft<Meja2FormState>(draftKey)),
+    [draftKey, editMode]
+  );
   const initialRiwayat = useMemo(() => extractRiwayatList(item), [item]);
   const initialLastTb = useMemo(
-    () => findLastPreviousTB(item, initialRiwayat, tanggal),
-    [item, initialRiwayat, tanggal]
+    () =>
+      editMode ? null : findLastPreviousTB(item, initialRiwayat, effectiveTanggal),
+    [editMode, item, initialRiwayat, effectiveTanggal]
   );
 
   const hadDraftTbRef = useRef<boolean>(
@@ -107,6 +117,7 @@ export function Meja2Pengukuran({
 
   const [inheritedTbInfo, setInheritedTbInfo] = useState<PreviousTBInfo | null>(
     () =>
+      !editMode &&
       !hadDraftTbRef.current &&
       !(item.tb !== undefined && item.tb !== null && String(item.tb).trim() !== "")
         ? initialLastTb
@@ -128,8 +139,9 @@ export function Meja2Pengukuran({
   const fullRiwayatFetchedRef = useRef(false);
 
   useEffect(() => {
+    if (editMode) return;
     saveDraft(draftKey, form);
-  }, [draftKey, form]);
+  }, [draftKey, editMode, form]);
 
   const imt = useMemo(() => previewIMT(form.bb, form.tb), [form.bb, form.tb]);
   const td = useMemo(() => previewTD(form.sistol, form.diastol), [form.sistol, form.diastol]);
@@ -148,15 +160,17 @@ export function Meja2Pengukuran({
         fullRiwayatFetchedRef.current = true;
         setRiwayat(rows);
         setRiwayatLoaded(true);
-        const lastTb = findLastPreviousTB(item, rows, tanggal);
-        if (lastTb && !tbTouchedRef.current && !hadDraftTbRef.current) {
-          const hasTodayTb =
-            item.tb !== undefined && item.tb !== null && String(item.tb).trim() !== "";
-          if (!hasTodayTb) {
-            setForm((prev) =>
-              prev.tb.trim() === "" ? { ...prev, tb: lastTb.tb } : prev
-            );
-            setInheritedTbInfo(lastTb);
+        if (!editMode) {
+          const lastTb = findLastPreviousTB(item, rows, effectiveTanggal);
+          if (lastTb && !tbTouchedRef.current && !hadDraftTbRef.current) {
+            const hasTodayTb =
+              item.tb !== undefined && item.tb !== null && String(item.tb).trim() !== "";
+            if (!hasTodayTb) {
+              setForm((prev) =>
+                prev.tb.trim() === "" ? { ...prev, tb: lastTb.tb } : prev
+              );
+              setInheritedTbInfo(lastTb);
+            }
           }
         }
       })
@@ -173,7 +187,7 @@ export function Meja2Pengukuran({
     return () => {
       cancelled = true;
     };
-  }, [auth, item, tanggal]);
+  }, [auth, editMode, item, effectiveTanggal]);
 
   const openRiwayatModal = () => {
     setShowRiwayatModal(true);
@@ -198,13 +212,18 @@ export function Meja2Pengukuran({
   };
 
   const jenisKunjungan: "Baru" | "Lama" = useMemo(() => {
+    if (editMode) {
+      return String(item.jenis_kunjungan || "").trim().toLowerCase() === "lama"
+        ? "Lama"
+        : "Baru";
+    }
     if (riwayatLoaded || riwayat.length > 0) {
-      return tentukanJenisKunjungan(item, riwayat, tanggal);
+      return tentukanJenisKunjungan(item, riwayat, effectiveTanggal);
     }
     return String(item.jenis_kunjungan || "").trim().toLowerCase() === "lama"
       ? "Lama"
       : "Baru";
-  }, [item, riwayat, riwayatLoaded, tanggal]);
+  }, [editMode, item, riwayat, riwayatLoaded, effectiveTanggal]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -252,10 +271,12 @@ export function Meja2Pengukuran({
     try {
       const payload: Record<string, unknown> = {
         meja: 2,
+        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
         id_sasaran: item.id_sasaran,
-        tanggal,
+        tanggal: effectiveTanggal,
         posyandu,
         jenis_kunjungan: jenisKunjungan,
+        ...(editMode ? { status: "selesai" } : {}),
         bb: form.bb === "" ? "" : Number(form.bb),
         tb: form.tb === "" ? "" : Number(form.tb),
         lingkar_perut: form.lingkar_perut === "" ? "" : Number(form.lingkar_perut),
@@ -265,15 +286,19 @@ export function Meja2Pengukuran({
       };
 
       const res = await simpanKunjunganApi(auth, payload);
-      clearDraft(draftKey);
+      if (!editMode) {
+        clearDraft(draftKey);
+      }
 
       const updated: KunjunganPosyandu = {
         ...item,
         ...res,
+        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
         id_sasaran: item.id_sasaran,
-        tanggal,
+        tanggal: effectiveTanggal,
         posyandu,
         jenis_kunjungan: jenisKunjungan,
+        ...(editMode ? { status: "selesai" } : {}),
         riwayat_sasaran: riwayat,
         bb: payload.bb as number | string,
         tb: payload.tb as number | string,
@@ -284,7 +309,12 @@ export function Meja2Pengukuran({
       };
 
       onSaved(updated);
-      onToast("success", `Pengukuran ${item.nama || "sasaran"} tersimpan. Lanjut ke Meja 4.`);
+      onToast(
+        "success",
+        editMode
+          ? `Perubahan kunjungan ${item.nama || "sasaran"} tersimpan. Status tetap Selesai.`
+          : `Pengukuran ${item.nama || "sasaran"} tersimpan. Lanjut ke Meja 4.`
+      );
     } catch (err) {
       if (isStatusConflictError(err)) {
         const conflictMsg = formatStatusConflictMessage(err);
@@ -317,7 +347,7 @@ export function Meja2Pengukuran({
             className="mb-2.5 inline-flex min-h-[48px] items-center gap-1.5 rounded-xl border border-[#D8D0C2] bg-[#FAF7F2] px-3.5 text-[15px] font-semibold text-[#3D5550] hover:bg-[#F0EAE0] disabled:opacity-60 sm:mb-2 sm:h-11 sm:min-h-0 sm:px-3 sm:text-xs"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>Kembali ke Antrian</span>
+            <span>{editMode ? "Kembali ke Selesai" : "Kembali ke Antrian"}</span>
           </button>
           <button
             type="button"
@@ -550,7 +580,11 @@ export function Meja2Pengukuran({
         ) : (
           <>
             <Save className="h-4 w-4" />
-            <span>Simpan Pengukuran &amp; Lanjut Meja 4</span>
+            <span>
+              {editMode
+                ? "Simpan Perubahan"
+                : "Simpan Pengukuran & Lanjut Meja 4"}
+            </span>
           </>
         )}
       </button>

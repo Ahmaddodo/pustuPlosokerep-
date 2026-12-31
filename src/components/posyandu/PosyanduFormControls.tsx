@@ -7,6 +7,8 @@ interface AccordionSectionProps {
   subtitle?: string;
   badge?: ReactNode;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }
 
@@ -15,15 +17,26 @@ export function AccordionSection({
   subtitle,
   badge,
   defaultOpen = false,
+  open: controlledOpen,
+  onOpenChange,
   children,
 }: AccordionSectionProps) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [internalOpen, setInternalOpen] = useState(defaultOpen);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+
+  const handleToggle = () => {
+    const next = !open;
+    if (controlledOpen === undefined) {
+      setInternalOpen(next);
+    }
+    onOpenChange?.(next);
+  };
 
   return (
     <section className="box-border w-full max-w-full overflow-hidden rounded-2xl border border-[#E5DDD0] bg-white">
       <button
         type="button"
-        onClick={() => setOpen((p) => !p)}
+        onClick={handleToggle}
         aria-expanded={open}
         className="flex min-h-[52px] w-full items-center justify-between gap-2 px-[14px] py-[12px] text-left transition-colors hover:bg-[#FAF7F2] sm:min-h-12 sm:px-4 sm:py-3"
       >

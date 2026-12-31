@@ -167,6 +167,7 @@ export interface KunjunganPosyandu {
   keluhan?: string;
   penilaian?: string;
   hasil_konsultasi?: string;
+  diagnosis_meja4?: string;
   rujuk?: boolean | string;
   alasan_rujuk?: string;
   rujuk_manual?: boolean | YaTidak;
