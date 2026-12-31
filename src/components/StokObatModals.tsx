@@ -394,23 +394,43 @@ export function TambahBatchMasterModal({
   const [selectedId, setSelectedId] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  const firstId =
+    masterList.length > 0 &&
+    masterList[0]?.id_obat !== undefined &&
+    masterList[0]?.id_obat !== null
+      ? String(masterList[0].id_obat)
+      : "";
+
   useEffect(() => {
     if (open) {
-      setSelectedId(masterList[0]?.id_obat || "");
+      setSelectedId(firstId);
+      setError(null);
+    } else {
+      setSelectedId("");
       setError(null);
     }
-  }, [open, masterList]);
+  }, [open, firstId]);
 
   if (!open) return null;
 
+  const effectiveSelectedId = selectedId !== "" ? String(selectedId) : firstId;
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    const obat = masterList.find((m) => m.id_obat === selectedId);
+    if (masterList.length === 0) {
+      setError("Daftar master obat masih kosong.");
+      return;
+    }
+    const obat = masterList.find(
+      (m) => String(m.id_obat) === String(effectiveSelectedId)
+    );
     if (!obat) {
       setError("Pilih salah satu obat dari daftar master terlebih dahulu.");
       return;
     }
     onSelect(obat);
+    setSelectedId("");
+    setError(null);
     onClose();
   }
 
@@ -471,12 +491,15 @@ export function TambahBatchMasterModal({
               </label>
               <select
                 id="master-obat-select"
-                value={selectedId}
-                onChange={(e) => setSelectedId(e.target.value)}
+                value={effectiveSelectedId}
+                onChange={(e) => {
+                  setSelectedId(String(e.target.value));
+                  setError(null);
+                }}
                 className="min-h-[46px] w-full rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3.5 text-sm font-medium text-[#162E2A] focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
               >
                 {masterList.map((m) => (
-                  <option key={m.id_obat} value={m.id_obat}>
+                  <option key={String(m.id_obat)} value={String(m.id_obat)}>
                     {m.nama_obat} ({m.satuan})
                   </option>
                 ))}

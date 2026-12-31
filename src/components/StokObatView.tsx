@@ -22,18 +22,19 @@ import {
 import {
   buatBulanBaruApi,
   listMasterApi,
-  listStokApi,
+  listStokWithMetaApi,
   simpanBatchApi,
   tambahObatApi,
 } from "../api";
 import type { MasterObat, StokBatch, StokFilter, UserInfo } from "../types";
 import {
   computeEdMetaFromDate,
+  formatWaktuUpdateWIB,
   getAccessFlags,
   getBatchRowKey,
   getEdStyle,
   groupStokByObat,
-  hitungPakai,
+  hitungPakaiStok,
   NAMA_BULAN,
   normalizeDateInput,
   toNumber,
@@ -104,10 +105,12 @@ export function StokObatView({
   const [pdfReady, setPdfReady] = useState<GeneratedPdfResult | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [expandedGroupKey, setExpandedGroupKey] = useState<string | null>(null);
-  const [openExtrasMap, setOpenExtrasMap] = useState<Record<string, boolean>>({});
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [savedKeys, setSavedKeys] = useState<Record<string, boolean>>({});
+  const [saveErrors, setSaveErrors] = useState<Record<string, string>>({});
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const draftCounterRef = useRef(1);
+  const savingRef = useRef<Record<string, boolean>>({});
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const groupRefs = useRef<Record<string, HTMLElement | null>>({});
   const advanceTimersRef = useRef<number[]>([]);
@@ -163,37 +166,45 @@ export function StokObatView({
   }, [moreMenuOpen]);
 
   const toEditableRows = useCallback((items: StokBatch[]): EditableRow[] => {
-    return items.map((item, idx) => ({
-      ...item,
-      tanggal_ed: normalizeDateInput(item.tanggal_ed),
-      no_batch: item.no_batch ?? "",
-      keterangan: item.keterangan ?? "",
-      awal: item.awal ?? 0,
-      masuk: item.masuk ?? 0,
-      sisa_fisik:
-        item.sisa_fisik === null || item.sisa_fisik === undefined
-          ? ""
-          : item.sisa_fisik,
-      kembali: item.kembali ?? 0,
-      jml_ed_keluar: item.jml_ed_keluar ?? 0,
-      rowKey: getBatchRowKey(item, idx),
-      dirty: false,
-      dateEdited: false,
-      isNew: !item.id_batch,
-    }));
+    return items.map((item, idx) => {
+      const edVal = item.ed_keluar ?? item.jml_ed_keluar ?? 0;
+      const sisaRaw = item.sisa ?? item.sisa_fisik;
+      const sisaVal = sisaRaw === null || sisaRaw === undefined ? "" : sisaRaw;
+      return {
+        ...item,
+        tanggal_ed: normalizeDateInput(item.tanggal_ed),
+        no_batch: item.no_batch ?? "",
+        keterangan: item.keterangan ?? "",
+        awal: item.awal ?? 0,
+        masuk: item.masuk ?? 0,
+        ed_keluar: edVal,
+        kembali: item.kembali ?? 0,
+        sisa: sisaVal,
+        sisa_fisik: sisaVal,
+        jml_ed_keluar: edVal,
+        rowKey: getBatchRowKey(item, idx),
+        dirty: false,
+        dateEdited: false,
+        isNew: !item.id_batch,
+      };
+    });
   }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     const [stokRes, masterRes] = await Promise.allSettled([
-      listStokApi(token, bulan, tahun),
+      listStokWithMetaApi(token, bulan, tahun),
       listMasterApi(token),
     ]);
 
     if (stokRes.status === "fulfilled") {
-      const list = Array.isArray(stokRes.value) ? stokRes.value : [];
+      const list = Array.isArray(stokRes.value.rows) ? stokRes.value.rows : [];
       setRows(toEditableRows(list));
+      setSaveErrors({});
+      setLastUpdatedAt(
+        formatWaktuUpdateWIB(stokRes.value.updatedAt || new Date())
+      );
     } else {
       setRows([]);
       const msg =
@@ -220,6 +231,12 @@ export function StokObatView({
     field: keyof StokBatch,
     value: string
   ) => {
+    setSaveErrors((prev) => {
+      if (!prev[rowKey]) return prev;
+      const next = { ...prev };
+      delete next[rowKey];
+      return next;
+    });
     setRows((prev) =>
       prev.map((row) => {
         if (row.rowKey !== rowKey) return row;
@@ -228,6 +245,15 @@ export function StokObatView({
           [field]: value,
           dirty: true,
         };
+        // Keep canonical and legacy fields synchronized in memory
+        if (field === "ed_keluar" || field === "jml_ed_keluar") {
+          updated.ed_keluar = value;
+          updated.jml_ed_keluar = value;
+        }
+        if (field === "sisa" || field === "sisa_fisik") {
+          updated.sisa = value;
+          updated.sisa_fisik = value;
+        }
         if (field === "tanggal_ed") {
           const meta = computeEdMetaFromDate(value);
           updated.ed_level = meta.ed_level;
@@ -251,10 +277,12 @@ export function StokObatView({
       tanggal_ed: "",
       awal: 0,
       masuk: 0,
-      sisa_fisik: "",
+      ed_keluar: 0,
       kembali: 0,
-      jml_ed_keluar: 0,
       pakai: "",
+      sisa: "",
+      sisa_fisik: "",
+      jml_ed_keluar: 0,
       keterangan: "",
       ed_level: "aman",
       ed_sisa_hari: null,
@@ -269,52 +297,79 @@ export function StokObatView({
 
   const removeDraftRow = (rowKey: string) => {
     setRows((prev) => prev.filter((r) => r.rowKey !== rowKey));
+    setSaveErrors((prev) => {
+      if (!prev[rowKey]) return prev;
+      const next = { ...prev };
+      delete next[rowKey];
+      return next;
+    });
   };
 
   const handleSaveRow = async (row: EditableRow, groupKey?: string) => {
-    const calc = hitungPakai(
+    if (savingRef.current[row.rowKey]) return;
+
+    const edVal = row.ed_keluar ?? row.jml_ed_keluar ?? 0;
+    const sisaVal = row.sisa ?? row.sisa_fisik ?? "";
+    const calc = hitungPakaiStok(
       row.awal,
       row.masuk,
-      row.sisa_fisik,
+      edVal,
       row.kembali,
-      row.jml_ed_keluar
+      sisaVal
     );
 
     if (calc.isNegative) {
-      onToast(
-        "error",
-        "Sisa melebihi total, cek hitungan sebelum menyimpan."
-      );
+      const msg = "Sisa melebihi stok, periksa hitungan fisik";
+      setSaveErrors((prev) => ({ ...prev, [row.rowKey]: msg }));
+      onToast("error", msg);
       return;
     }
 
     if (!row.id_obat) {
-      onToast("error", "ID obat tidak ditemukan pada baris ini.");
+      const msg = "ID obat tidak ditemukan pada baris ini.";
+      setSaveErrors((prev) => ({ ...prev, [row.rowKey]: msg }));
+      onToast("error", msg);
       return;
     }
 
     if (row.isNew && !row.no_batch.trim()) {
-      onToast("error", "Mohon isi No. Batch untuk batch baru.");
+      const msg = "Mohon isi No. Batch untuk batch baru.";
+      setSaveErrors((prev) => ({ ...prev, [row.rowKey]: msg }));
+      onToast("error", msg);
       return;
     }
 
+    savingRef.current[row.rowKey] = true;
     setSavingKeys((prev) => ({ ...prev, [row.rowKey]: true }));
+    setSaveErrors((prev) => {
+      if (!prev[row.rowKey]) return prev;
+      const next = { ...prev };
+      delete next[row.rowKey];
+      return next;
+    });
+
     try {
+      const sisaPayload: number | "" =
+        sisaVal === "" || sisaVal === null || sisaVal === undefined
+          ? ""
+          : toNumber(sisaVal);
+      const pakaiPayload: number | "" =
+        sisaPayload === "" ? "" : (calc.value ?? 0);
+
       await simpanBatchApi(token, {
         id_batch: row.id_batch || "",
         bulan,
         tahun,
         id_obat: row.id_obat,
+        nama_obat: row.nama_obat,
         no_batch: row.no_batch.trim(),
         tanggal_ed: normalizeDateInput(row.tanggal_ed),
         awal: toNumber(row.awal),
         masuk: toNumber(row.masuk),
-        sisa_fisik:
-          row.sisa_fisik === "" || row.sisa_fisik === null || row.sisa_fisik === undefined
-            ? ""
-            : toNumber(row.sisa_fisik),
+        ed_keluar: toNumber(edVal),
         kembali: toNumber(row.kembali),
-        jml_ed_keluar: toNumber(row.jml_ed_keluar),
+        pakai: pakaiPayload,
+        sisa: sisaPayload,
         keterangan: (row.keterangan || "").trim(),
         updated_by: user.username,
       });
@@ -324,10 +379,15 @@ export function StokObatView({
         `Batch ${row.no_batch || "(baru)"} — ${row.nama_obat} berhasil disimpan.`
       );
 
-      // Refresh stock from backend to receive updated id_batch, ed_level, ed_sisa_hari, and pakai
-      const fresh = await listStokApi(token, bulan, tahun);
-      const freshEditable = toEditableRows(Array.isArray(fresh) ? fresh : []);
+      // Refresh stock directly from backend (cache: no-store) to get recomputed pakai & metadata
+      const freshRes = await listStokWithMetaApi(token, bulan, tahun);
+      const freshEditable = toEditableRows(
+        Array.isArray(freshRes.rows) ? freshRes.rows : []
+      );
       setRows(freshEditable);
+      setLastUpdatedAt(
+        formatWaktuUpdateWIB(freshRes.updatedAt || new Date())
+      );
 
       // Show "Tersimpan" checkmark for 2s; on mobile auto-close and open next medicine
       const targetSavedKeys = [row.rowKey];
@@ -375,11 +435,14 @@ export function StokObatView({
       }, 2000);
       advanceTimersRef.current.push(timerId);
     } catch (err) {
-      onToast(
-        "error",
-        err instanceof Error ? err.message : "Gagal menyimpan data batch."
-      );
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : "Gagal menyimpan data batch.";
+      setSaveErrors((prev) => ({ ...prev, [row.rowKey]: msg }));
+      onToast("error", msg);
     } finally {
+      delete savingRef.current[row.rowKey];
       setSavingKeys((prev) => {
         const next = { ...prev };
         delete next[row.rowKey];
@@ -406,6 +469,7 @@ export function StokObatView({
     masuk: number;
     sisa_fisik: number;
   }) => {
+    const calc = hitungPakaiStok(0, payload.masuk, 0, 0, payload.sisa_fisik);
     await simpanBatchApi(token, {
       id_batch: "",
       bulan,
@@ -416,9 +480,10 @@ export function StokObatView({
       tanggal_ed: normalizeDateInput(payload.tanggal_ed),
       awal: 0,
       masuk: payload.masuk,
-      sisa_fisik: payload.sisa_fisik,
+      ed_keluar: 0,
       kembali: 0,
-      jml_ed_keluar: 0,
+      pakai: calc.value ?? 0,
+      sisa: payload.sisa_fisik,
       keterangan: "",
       updated_by: user.username,
     });
@@ -575,13 +640,18 @@ export function StokObatView({
             <p className="mt-0.5 text-xs text-[#546B66] lg:hidden">
               {viewMode === "laporan"
                 ? "Laporan stok per batch · Metode FEFO"
-                : "Isi Sisa Fisik hasil hitung rak, Pakai otomatis."}
+                : "Urutan: Awal, Masuk, ED, Kembali, Pakai, Sisa."}
             </p>
             <p className="mt-1 hidden text-sm text-[#546B66] lg:block">
-              Periode <strong>{periodeLabel}</strong> · Input kolom{" "}
-              <strong className="text-[#0D7A6E]">Sisa Fisik</strong> hasil hitung di rak,
-              kolom Pakai dihitung otomatis.
+              Periode <strong>{periodeLabel}</strong> · Isi{" "}
+              <strong className="text-[#0D7A6E]">Awal, Masuk, ED, Kembali, Sisa</strong>{" "}
+              — kolom <strong>Pakai</strong> dihitung otomatis.
             </p>
+            {lastUpdatedAt ? (
+              <p className="mt-1 text-[11px] font-medium text-[#0A6258] lg:text-xs">
+                Terakhir diperbarui: <span className="font-mono">{lastUpdatedAt}</span>
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center lg:gap-2.5">
@@ -1145,109 +1215,136 @@ export function StokObatView({
                 </div>
               </div>
 
-              {/* Desktop Table (lg+) */}
-              <div className="hidden overflow-x-auto lg:block">
-                <table className="w-full text-left text-sm lg:table-fixed lg:min-w-[1120px]">
-                  <thead className="border-b border-[#EFEAE0] bg-[#FCFBF8] text-xs font-semibold text-[#546B66]">
-                    <tr>
-                      <th className="px-4 py-3 min-w-[155px] lg:w-36 lg:min-w-0 lg:px-3">No. Batch</th>
-                      <th className="px-3 py-3 min-w-[165px] lg:w-44 lg:min-w-0">Tanggal ED &amp; Status</th>
-                      <th className="px-3 py-3 text-right w-20 lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center">Awal</th>
-                      <th className="px-2 py-3 text-right w-24 lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center">Masuk</th>
-                      <th className="px-2 py-3 text-right w-28 text-[#0D7A6E] lg:w-28 lg:min-w-[112px] lg:px-2 lg:text-center lg:whitespace-nowrap">
-                        Sisa Fisik
-                      </th>
-                      <th className="px-2 py-3 text-right w-24 lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center">Kembali</th>
-                      <th className="px-2 py-3 text-right w-24 lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center">ED/Keluar</th>
-                      <th className="px-3 py-3 text-right w-24 lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center">Pakai</th>
-                      <th className="px-3 py-3 min-w-[160px] lg:w-40 lg:min-w-0">Keterangan</th>
-                      <th className="px-4 py-3 text-right w-32 lg:w-32 lg:px-3">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F1ECE2]">
-                    {group.batches.map((b, idx) => {
-                      const row = b as EditableRow;
-                      const key = row.rowKey || getBatchRowKey(row, idx);
-                      const isFefo =
-                        group.fefoBatchKey === getBatchRowKey(row, idx) &&
-                        !row.isNew;
-                      const calc = hitungPakai(
-                        row.awal,
-                        row.masuk,
-                        row.sisa_fisik,
-                        row.kembali,
-                        row.jml_ed_keluar
-                      );
-                      const edStyle = getEdStyle(row.ed_level);
-                      const isSaving = Boolean(savingKeys[key]);
+              {/* Unified Batch Input Cards — Identical 6 textboxes order on HP (2x3) & Desktop (1x6) */}
+              <div className={isExpanded ? "block" : "hidden lg:block"}>
+                {/* Mobile small header inside accordion */}
+                <div className="flex items-center justify-between gap-2 border-b border-[#EFEAE0] bg-[#FAF7F2]/60 px-3 py-2 lg:hidden">
+                  <span className="text-[11px] font-semibold text-[#546B66]">
+                    Daftar batch ({group.batches.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      addBatchToGroup(
+                        group.id_obat,
+                        group.nama_obat,
+                        group.satuan
+                      )
+                    }
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#BBE2D8] bg-[#E6F5F1] px-2.5 text-xs font-semibold text-[#0A6258] hover:bg-[#D5EFE8] whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Tambah Batch</span>
+                  </button>
+                </div>
 
-                      return (
-                        <tr
-                          key={key}
-                          className={`align-top transition-colors ${
-                            calc.isNegative
-                              ? "bg-[#FFF1F2]"
-                              : row.isNew
-                                ? "bg-[#F4FBF9]"
-                                : edStyle.rowTint || "hover:bg-[#FCFBF8]"
-                          }`}
-                        >
-                          <td className="px-4 py-3 lg:w-36 lg:px-3">
-                            <input
-                              type="text"
-                              value={row.no_batch}
-                              onChange={(e) =>
-                                updateField(key, "no_batch", e.target.value)
-                              }
-                              placeholder="No. Batch"
-                              aria-label="No. Batch"
-                              className="min-h-[40px] w-full rounded-lg border border-[#D8D0C2] bg-white px-2.5 font-mono text-xs font-medium text-[#162E2A] focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
-                            />
-                            <div className="mt-1.5 flex flex-wrap gap-1.5">
-                              {isFefo ? (
-                                <span className="inline-flex items-center rounded-md border border-[#F0C2D3] bg-[#FCE8EF] px-2 py-0.5 text-[11px] font-bold text-[#9A2F58]">
-                                  Pakai dulu (FEFO)
-                                </span>
-                              ) : null}
-                              {row.isNew ? (
-                                <span className="inline-flex items-center rounded-md border border-[#BBE2D8] bg-[#E6F5F1] px-2 py-0.5 text-[11px] font-semibold text-[#0A6258]">
-                                  Batch baru
-                                </span>
-                              ) : null}
-                            </div>
-                          </td>
+                <div className="divide-y divide-[#EAE2D6]">
+                  {group.batches.map((b, idx) => {
+                    const row = b as EditableRow;
+                    const key = row.rowKey || getBatchRowKey(row, idx);
+                    const isFefo =
+                      group.fefoBatchKey === getBatchRowKey(row, idx) &&
+                      !row.isNew;
+                    const edVal = row.ed_keluar ?? row.jml_ed_keluar ?? 0;
+                    const sisaVal = row.sisa ?? row.sisa_fisik ?? "";
+                    const calc = hitungPakaiStok(
+                      row.awal,
+                      row.masuk,
+                      edVal,
+                      row.kembali,
+                      sisaVal
+                    );
+                    const edStyle = getEdStyle(row.ed_level);
+                    const isSaving = Boolean(savingKeys[key]);
+                    const isSaved = Boolean(savedKeys[key]);
+                    const rowSaveError = saveErrors[key];
 
-                          <td className="px-3 py-3 lg:w-44">
-                            <input
-                              type="date"
-                              value={normalizeDateInput(row.tanggal_ed)}
-                              onChange={(e) =>
-                                updateField(key, "tanggal_ed", e.target.value)
-                              }
-                              aria-label="Tanggal ED"
-                              className="min-h-[40px] w-full rounded-lg border border-[#D8D0C2] bg-white px-2.5 font-mono text-xs text-[#162E2A] focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
-                            />
+                    return (
+                      <div
+                        key={key}
+                        className={`box-border w-full max-w-full min-w-0 space-y-3 p-3 transition-colors lg:px-6 lg:py-4 ${
+                          calc.isNegative
+                            ? "bg-[#FFF1F2]"
+                            : row.isNew
+                              ? "bg-[#F4FBF9]"
+                              : edStyle.rowTint || "bg-white"
+                        }`}
+                      >
+                        {/* Baris label batch & badge */}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-[#3D5550]">
+                              Batch {idx + 1}
+                              {row.no_batch ? ` · ${row.no_batch}` : ""}
+                            </span>
+                            {isFefo ? (
+                              <span className="inline-flex items-center rounded bg-[#FCE8EF] px-1.5 py-0.5 text-[10px] font-bold text-[#9A2F58]">
+                                Pakai dulu (FEFO)
+                              </span>
+                            ) : null}
+                            {row.isNew ? (
+                              <span className="inline-flex items-center rounded bg-[#E6F5F1] px-1.5 py-0.5 text-[10px] font-semibold text-[#0A6258]">
+                                Batch baru
+                              </span>
+                            ) : null}
                             {row.tanggal_ed ? (
-                              <div className="mt-1.5">
-                                <EdBadge
-                                  level={row.ed_level}
-                                  sisaHari={row.ed_sisa_hari}
-                                  compact
-                                />
-                              </div>
-                            ) : (
-                              <p className="mt-1.5 text-[11px] text-[#8A948F]">
-                                Isi tanggal ED
-                              </p>
-                            )}
-                          </td>
+                              <EdBadge
+                                level={row.ed_level}
+                                sisaHari={row.ed_sisa_hari}
+                                compact
+                              />
+                            ) : null}
+                          </div>
 
-                          <td className="px-3 py-4 text-right font-mono text-base font-semibold text-[#4A635E] tabular-nums lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center">
-                            {toNumber(row.awal)}
-                          </td>
+                          {row.isNew ? (
+                            <button
+                              type="button"
+                              onClick={() => removeDraftRow(key)}
+                              disabled={isSaving}
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#F5C2C7] bg-[#FFF5F5] px-2.5 text-xs font-semibold text-[#B4233D] hover:bg-[#FFE3E6]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Hapus Baris</span>
+                            </button>
+                          ) : null}
+                        </div>
 
-                          <td className="px-2 py-3 lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center">
+                        {/* 6 Textbox Berurutan Persis: Awal, Masuk, ED, Kembali, Pakai, Sisa */}
+                        {/* HP: 2 kolom x 3 baris | Desktop: 6 kolom x 1 baris */}
+                        <div className="box-border grid w-full max-w-full min-w-0 grid-cols-2 gap-2.5 lg:grid-cols-6 lg:gap-3">
+                          {/* 1. Awal (editable, selalu tampil di HP & desktop) */}
+                          <div className="min-w-0">
+                            <label
+                              htmlFor={`awal-${key}`}
+                              className="mb-1 block text-xs font-bold text-[#3D5550]"
+                            >
+                              Awal
+                            </label>
                             <input
+                              id={`awal-${key}`}
+                              type="number"
+                              min="0"
+                              inputMode="numeric"
+                              value={row.awal}
+                              onChange={(e) =>
+                                updateField(key, "awal", e.target.value)
+                              }
+                              aria-label="Awal"
+                              placeholder="0"
+                              className="box-border h-12 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-white px-3 text-right font-mono text-lg font-semibold text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20 lg:h-11 lg:text-base"
+                            />
+                          </div>
+
+                          {/* 2. Masuk */}
+                          <div className="min-w-0">
+                            <label
+                              htmlFor={`masuk-${key}`}
+                              className="mb-1 block text-xs font-bold text-[#3D5550]"
+                            >
+                              Masuk
+                            </label>
+                            <input
+                              id={`masuk-${key}`}
                               type="number"
                               min="0"
                               inputMode="numeric"
@@ -1256,31 +1353,44 @@ export function StokObatView({
                                 updateField(key, "masuk", e.target.value)
                               }
                               aria-label="Masuk"
-                              className="min-h-[40px] w-full rounded-lg border border-[#D8D0C2] bg-white px-2 text-right font-mono text-base font-semibold text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20 lg:mx-auto lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center"
+                              placeholder="0"
+                              className="box-border h-12 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-white px-3 text-right font-mono text-lg font-semibold text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20 lg:h-11 lg:text-base"
                             />
-                          </td>
+                          </div>
 
-                          <td className="px-2 py-3 lg:w-28 lg:min-w-[112px] lg:px-2 lg:text-center">
+                          {/* 3. ED (jumlah ED/rusak, BUKAN tanggal) */}
+                          <div className="min-w-0">
+                            <label
+                              htmlFor={`ed-${key}`}
+                              className="mb-1 block text-xs font-bold text-[#3D5550]"
+                            >
+                              ED <span className="font-normal text-[#6B7E79]">(jml)</span>
+                            </label>
                             <input
+                              id={`ed-${key}`}
                               type="number"
                               min="0"
                               inputMode="numeric"
-                              value={row.sisa_fisik}
+                              value={edVal}
                               onChange={(e) =>
-                                updateField(key, "sisa_fisik", e.target.value)
+                                updateField(key, "ed_keluar", e.target.value)
                               }
+                              aria-label="ED (jumlah obat ED atau rusak)"
                               placeholder="0"
-                              aria-label="Sisa Fisik"
-                              className={`min-h-[40px] w-full rounded-lg border-2 bg-white px-2 text-right font-mono text-base font-bold tabular-nums focus:outline-none focus:ring-2 lg:mx-auto lg:w-28 lg:min-w-[112px] lg:text-center lg:text-lg lg:font-semibold ${
-                                calc.isNegative
-                                  ? "border-[#C62839] text-[#B4233D] focus:ring-[#C62839]/25"
-                                  : "border-[#0D7A6E] text-[#0D7A6E] focus:ring-[#0D7A6E]/20 lg:border-[#0A6258] lg:ring-1 lg:ring-[#0D7A6E]/15"
-                              }`}
+                              className="box-border h-12 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-white px-3 text-right font-mono text-lg font-semibold text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20 lg:h-11 lg:text-base"
                             />
-                          </td>
+                          </div>
 
-                          <td className="px-2 py-3 lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center">
+                          {/* 4. Kembali */}
+                          <div className="min-w-0">
+                            <label
+                              htmlFor={`kembali-${key}`}
+                              className="mb-1 block text-xs font-bold text-[#3D5550]"
+                            >
+                              Kembali
+                            </label>
                             <input
+                              id={`kembali-${key}`}
                               type="number"
                               min="0"
                               inputMode="numeric"
@@ -1289,417 +1399,174 @@ export function StokObatView({
                                 updateField(key, "kembali", e.target.value)
                               }
                               aria-label="Kembali"
-                              className="min-h-[40px] w-full rounded-lg border border-[#D8D0C2] bg-white px-2 text-right font-mono text-base text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20 lg:mx-auto lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center"
+                              placeholder="0"
+                              className="box-border h-12 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-white px-3 text-right font-mono text-lg font-semibold text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20 lg:h-11 lg:text-base"
                             />
-                          </td>
-
-                          <td className="px-2 py-3 lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center">
-                            <input
-                              type="number"
-                              min="0"
-                              inputMode="numeric"
-                              value={row.jml_ed_keluar}
-                              onChange={(e) =>
-                                updateField(
-                                  key,
-                                  "jml_ed_keluar",
-                                  e.target.value
-                                )
-                              }
-                              aria-label="ED/Keluar"
-                              className="min-h-[40px] w-full rounded-lg border border-[#D8D0C2] bg-white px-2 text-right font-mono text-base text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20 lg:mx-auto lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center"
-                            />
-                          </td>
-
-                          <td className="px-3 py-3 text-right lg:w-20 lg:min-w-[80px] lg:px-1.5 lg:text-center">
-                            <p
-                              className={`pt-1 font-mono text-lg font-bold tabular-nums ${
-                                calc.isNegative
-                                  ? "text-[#B4233D]"
-                                  : calc.value === null
-                                    ? "text-[#8A948F]"
-                                    : "text-[#12332D]"
-                              }`}
-                            >
-                              {calc.value === null ? "—" : calc.value}
-                            </p>
-                            {calc.isNegative ? (
-                              <p className="mt-1 flex items-center justify-end gap-1 text-[11px] font-semibold leading-tight text-[#B4233D] lg:justify-center lg:text-center">
-                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                                <span>Sisa melebihi total, cek hitungan</span>
-                              </p>
-                            ) : null}
-                          </td>
-
-                          <td className="px-3 py-3 lg:w-40">
-                            <input
-                              type="text"
-                              value={row.keterangan}
-                              onChange={(e) =>
-                                updateField(key, "keterangan", e.target.value)
-                              }
-                              placeholder="Catatan..."
-                              aria-label="Keterangan"
-                              className="min-h-[40px] w-full rounded-lg border border-[#D8D0C2] bg-white px-2.5 text-xs text-[#162E2A] focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
-                            />
-                          </td>
-
-                          <td className="px-4 py-3 text-right lg:w-32 lg:px-3">
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => void handleSaveRow(row)}
-                                disabled={isSaving || calc.isNegative}
-                                className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 ${
-                                  row.dirty
-                                    ? "bg-[#0D7A6E] text-white hover:bg-[#096259]"
-                                    : "border border-[#D8D0C2] bg-[#FCFBF8] text-[#162E2A] hover:bg-[#E6F5F1] hover:border-[#0D7A6E] hover:text-[#0A6258]"
-                                }`}
-                              >
-                                {isSaving ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <Save className="h-3.5 w-3.5" />
-                                )}
-                                <span>{isSaving ? "..." : "Simpan"}</span>
-                              </button>
-                              {row.isNew ? (
-                                <button
-                                  type="button"
-                                  onClick={() => removeDraftRow(key)}
-                                  disabled={isSaving}
-                                  aria-label="Hapus baris baru"
-                                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] text-[#B4233D] hover:bg-[#FFE3E6]"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
-                              ) : null}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Mobile & Tablet Accordion Body (< lg) */}
-              {isExpanded ? (
-                <div className="lg:hidden">
-                  {/* Small + Tambah Batch button at top-right inside accordion */}
-                  <div className="flex items-center justify-between gap-2 border-b border-[#EFEAE0] bg-[#FAF7F2]/60 px-3 py-2">
-                    <span className="text-[11px] font-semibold text-[#546B66]">
-                      Daftar batch ({group.batches.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        addBatchToGroup(
-                          group.id_obat,
-                          group.nama_obat,
-                          group.satuan
-                        )
-                      }
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#BBE2D8] bg-[#E6F5F1] px-2.5 text-xs font-semibold text-[#0A6258] hover:bg-[#D5EFE8] whitespace-nowrap"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Tambah Batch</span>
-                    </button>
-                  </div>
-
-                  <div className="divide-y divide-[#EAE2D6]">
-                    {group.batches.map((b, idx) => {
-                      const row = b as EditableRow;
-                      const key = row.rowKey || getBatchRowKey(row, idx);
-                      const isFefo =
-                        group.fefoBatchKey === getBatchRowKey(row, idx) &&
-                        !row.isNew;
-                      const calc = hitungPakai(
-                        row.awal,
-                        row.masuk,
-                        row.sisa_fisik,
-                        row.kembali,
-                        row.jml_ed_keluar
-                      );
-                      const edStyle = getEdStyle(row.ed_level);
-                      const isSaving = Boolean(savingKeys[key]);
-                      const isSaved = Boolean(savedKeys[key]);
-                      const hasExtraValue =
-                        toNumber(row.jml_ed_keluar) !== 0 ||
-                        (row.keterangan || "").trim() !== "";
-                      const isExtrasOpen =
-                        openExtrasMap[key] !== undefined
-                          ? openExtrasMap[key]
-                          : hasExtraValue;
-
-                      return (
-                        <div
-                          key={key}
-                          className={`space-y-2.5 p-3 ${
-                            calc.isNegative
-                              ? "bg-[#FFF1F2]"
-                              : row.isNew
-                                ? "bg-[#F4FBF9]"
-                                : edStyle.rowTint || "bg-white"
-                          }`}
-                        >
-                          {/* Baris label No. Batch + badge FEFO sebaris */}
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[11px] font-semibold text-[#546B66]">
-                                Batch {idx + 1}
-                              </span>
-                              {isFefo ? (
-                                <span className="inline-flex items-center rounded bg-[#FCE8EF] px-1.5 py-0.5 text-[10px] font-bold text-[#9A2F58]">
-                                  Pakai dulu (FEFO)
-                                </span>
-                              ) : null}
-                              {row.isNew ? (
-                                <span className="inline-flex items-center rounded bg-[#E6F5F1] px-1.5 py-0.5 text-[10px] font-semibold text-[#0A6258]">
-                                  Batch baru
-                                </span>
-                              ) : null}
-                              {row.tanggal_ed ? (
-                                <EdBadge
-                                  level={row.ed_level}
-                                  sisaHari={row.ed_sisa_hari}
-                                  compact
-                                />
-                              ) : null}
-                            </div>
-
-                            {row.isNew ? (
-                              <button
-                                type="button"
-                                onClick={() => removeDraftRow(key)}
-                                disabled={isSaving}
-                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#F5C2C7] bg-[#FFF5F5] px-2 text-[11px] font-semibold text-[#B4233D]"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                                <span>Hapus</span>
-                              </button>
-                            ) : null}
                           </div>
 
-                          {/* No. Batch dan Tanggal ED berdampingan 2 kolom */}
-                          <div className="grid w-full max-w-full min-w-0 grid-cols-2 gap-2">
-                            <div className="min-w-0">
-                              <label className="mb-1 block text-[11px] font-semibold text-[#546B66]">
-                                No. Batch
-                              </label>
-                              <input
-                                type="text"
-                                value={row.no_batch}
-                                onChange={(e) =>
-                                  updateField(key, "no_batch", e.target.value)
-                                }
-                                placeholder="Contoh: B2601A"
-                                className="box-border h-10 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-white px-2.5 font-mono text-xs font-medium text-[#162E2A] focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
-                              />
-                            </div>
-                            <div className="min-w-0">
-                              <label className="mb-1 block text-[11px] font-semibold text-[#546B66]">
-                                Tanggal ED
-                              </label>
-                              <input
-                                type="date"
-                                value={normalizeDateInput(row.tanggal_ed)}
-                                onChange={(e) =>
-                                  updateField(key, "tanggal_ed", e.target.value)
-                                }
-                                className="box-border h-10 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-white px-2 font-mono text-xs text-[#162E2A] focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
-                              />
-                            </div>
-                          </div>
-
-                          {/* Awal dan Pakai jadi satu baris teks kecil abu-abu */}
-                          <p
-                            className={`text-xs ${
-                              calc.isNegative
-                                ? "font-semibold text-[#B4233D]"
-                                : "text-[#647B76]"
-                            }`}
-                          >
-                            Awal{" "}
-                            <span className="font-mono font-semibold tabular-nums text-[#3D5550]">
-                              {toNumber(row.awal)}
-                            </span>{" "}
-                            · Pakai otomatis{" "}
-                            <span
-                              className={`font-mono font-bold tabular-nums ${
-                                calc.isNegative
-                                  ? "text-[#B4233D]"
-                                  : calc.value === null
-                                    ? "text-[#8A948F]"
-                                    : "text-[#12332D]"
+                          {/* 5. Pakai (otomatis, TIDAK bisa diinput) */}
+                          <div className="min-w-0">
+                            <label
+                              htmlFor={`pakai-${key}`}
+                              className={`mb-1 block text-xs font-bold ${
+                                calc.isNegative ? "text-[#B4233D]" : "text-[#0A6258]"
                               }`}
                             >
-                              {calc.value === null ? "—" : calc.value}
-                            </span>
-                          </p>
-
-                          {/* Sisa Fisik paling menonjol: h-14, text-2xl, rata kanan, border hijau */}
-                          <div>
-                            <label className="mb-1 block text-xs font-bold text-[#0D7A6E]">
-                              Sisa Fisik (hitung di rak)
+                              Pakai <span className="font-normal text-[#6B7E79]">(auto)</span>
                             </label>
                             <input
+                              id={`pakai-${key}`}
+                              type="text"
+                              readOnly
+                              aria-readonly="true"
+                              tabIndex={-1}
+                              value={calc.value === null ? "" : String(calc.value)}
+                              placeholder="—"
+                              aria-label="Pakai (otomatis, tidak dapat diedit)"
+                              className={`box-border h-12 w-full max-w-full min-w-0 cursor-not-allowed rounded-xl border px-3 text-right font-mono text-lg font-bold tabular-nums focus:outline-none lg:h-11 lg:text-base ${
+                                calc.isNegative
+                                  ? "border-[#C62839] bg-[#FFE4E6] text-[#B4233D]"
+                                  : "border-[#BBE2D8] bg-[#EDF7F4] text-[#0A5A50]"
+                              }`}
+                            />
+                          </div>
+
+                          {/* 6. Sisa (hitung fisik di rak) */}
+                          <div className="min-w-0">
+                            <label
+                              htmlFor={`sisa-${key}`}
+                              className={`mb-1 block text-xs font-bold ${
+                                calc.isNegative ? "text-[#B4233D]" : "text-[#0D7A6E]"
+                              }`}
+                            >
+                              Sisa
+                            </label>
+                            <input
+                              id={`sisa-${key}`}
                               type="number"
                               min="0"
                               inputMode="numeric"
-                              value={row.sisa_fisik}
+                              value={sisaVal}
                               onChange={(e) =>
-                                updateField(key, "sisa_fisik", e.target.value)
+                                updateField(key, "sisa", e.target.value)
                               }
+                              aria-label="Sisa fisik di rak"
                               placeholder="0"
-                              className={`box-border h-14 w-full max-w-full min-w-0 rounded-xl border-2 bg-white px-3.5 text-right font-mono text-2xl font-bold tabular-nums focus:outline-none focus:ring-2 ${
+                              className={`box-border h-12 w-full max-w-full min-w-0 rounded-xl border-2 bg-white px-3 text-right font-mono text-lg font-bold tabular-nums focus:outline-none focus:ring-2 lg:h-11 lg:text-base ${
                                 calc.isNegative
                                   ? "border-[#C62839] text-[#B4233D] focus:ring-[#C62839]/25"
                                   : "border-[#0D7A6E] text-[#0D7A6E] focus:ring-[#0D7A6E]/20"
                               }`}
                             />
                           </div>
+                        </div>
 
-                          {/* Masuk dan Kembali berdampingan 2 kolom h-11 */}
-                          <div className="grid w-full max-w-full min-w-0 grid-cols-2 gap-2">
-                            <div className="min-w-0">
-                              <label className="mb-1 block text-[11px] font-semibold text-[#546B66]">
-                                Masuk
-                              </label>
-                              <input
-                                type="number"
-                                min="0"
-                                inputMode="numeric"
-                                value={row.masuk}
-                                onChange={(e) =>
-                                  updateField(key, "masuk", e.target.value)
-                                }
-                                className="box-border h-11 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-white px-3 text-right font-mono text-base font-semibold text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
-                              />
-                            </div>
-                            <div className="min-w-0">
-                              <label className="mb-1 block text-[11px] font-semibold text-[#546B66]">
-                                Kembali
-                              </label>
-                              <input
-                                type="number"
-                                min="0"
-                                inputMode="numeric"
-                                value={row.kembali}
-                                onChange={(e) =>
-                                  updateField(key, "kembali", e.target.value)
-                                }
-                                className="box-border h-11 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-white px-3 text-right font-mono text-base font-semibold text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
-                              />
-                            </div>
+                        {/* Pesan peringatan bila Pakai negatif */}
+                        {calc.isNegative ? (
+                          <div
+                            role="alert"
+                            className="flex items-center gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFE4E6] px-3 py-2 text-xs font-bold text-[#B4233D] lg:text-sm"
+                          >
+                            <AlertTriangle className="h-4 w-4 shrink-0" />
+                            <span>Sisa melebihi stok, periksa hitungan fisik</span>
+                          </div>
+                        ) : null}
+
+                        {/* Pesan error asli dari backend bila simpan gagal */}
+                        {rowSaveError && !calc.isNegative ? (
+                          <div
+                            role="alert"
+                            className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3 py-2 text-xs font-semibold text-[#9E1C2B] lg:text-sm"
+                          >
+                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                            <span>{rowSaveError}</span>
+                          </div>
+                        ) : null}
+
+                        {/* Tanggal ED per batch, No. Batch, Keterangan, dan Tombol Simpan terpisah di bawah */}
+                        <div className="box-border grid w-full max-w-full min-w-0 grid-cols-1 gap-2 border-t border-[#EFEAE0] pt-2.5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.4fr_auto] lg:items-end lg:gap-3">
+                          <div className="min-w-0">
+                            <label className="mb-1 block text-[11px] font-semibold text-[#546B66]">
+                              No. Batch
+                            </label>
+                            <input
+                              type="text"
+                              value={row.no_batch}
+                              onChange={(e) =>
+                                updateField(key, "no_batch", e.target.value)
+                              }
+                              placeholder="Contoh: B2601A"
+                              aria-label="No. Batch"
+                              className="box-border h-10 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3 font-mono text-xs font-medium text-[#162E2A] focus:border-[#0D7A6E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
+                            />
                           </div>
 
-                          {/* Toggle Lainnya (ED/Keluar, Keterangan) */}
-                          <div>
+                          <div className="min-w-0">
+                            <label className="mb-1 block text-[11px] font-semibold text-[#546B66]">
+                              Tanggal ED Batch
+                            </label>
+                            <input
+                              type="date"
+                              value={normalizeDateInput(row.tanggal_ed)}
+                              onChange={(e) =>
+                                updateField(key, "tanggal_ed", e.target.value)
+                              }
+                              aria-label="Tanggal ED Batch"
+                              className="box-border h-10 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-2.5 font-mono text-xs text-[#162E2A] focus:border-[#0D7A6E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
+                            />
+                          </div>
+
+                          <div className="min-w-0 sm:col-span-2 lg:col-span-1">
+                            <label className="mb-1 block text-[11px] font-semibold text-[#546B66]">
+                              Keterangan
+                            </label>
+                            <input
+                              type="text"
+                              value={row.keterangan}
+                              onChange={(e) =>
+                                updateField(key, "keterangan", e.target.value)
+                              }
+                              placeholder="Catatan opsional..."
+                              aria-label="Keterangan"
+                              className="box-border h-10 w-full max-w-full min-w-0 rounded-xl border border-[#D8D0C2] bg-[#FCFBF8] px-3 text-xs text-[#162E2A] focus:border-[#0D7A6E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2 lg:col-span-1">
                             <button
                               type="button"
-                              aria-expanded={isExtrasOpen}
-                              onClick={() =>
-                                setOpenExtrasMap((prev) => ({
-                                  ...prev,
-                                  [key]: !isExtrasOpen,
-                                }))
-                              }
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#0D7A6E] hover:text-[#084F47]"
+                              onClick={() => void handleSaveRow(row, group.key)}
+                              disabled={isSaving || calc.isNegative}
+                              className={`inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap lg:h-10 lg:w-auto lg:min-w-[120px] ${
+                                isSaved
+                                  ? "bg-[#0B6E4F] text-white"
+                                  : row.dirty
+                                    ? "bg-[#0D7A6E] text-white hover:bg-[#096259]"
+                                    : "bg-[#0D7A6E] text-white hover:bg-[#096259] lg:border lg:border-[#0D7A6E] lg:bg-[#E6F5F1] lg:text-[#0A6258] lg:hover:bg-[#0D7A6E] lg:hover:text-white"
+                              }`}
                             >
-                              <span>Lainnya (ED/Keluar, Keterangan)</span>
-                              <ChevronDown
-                                className={`h-3.5 w-3.5 transition-transform ${
-                                  isExtrasOpen ? "rotate-180" : ""
-                                }`}
-                              />
+                              {isSaving ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : isSaved ? (
+                                <Check className="h-4 w-4" />
+                              ) : (
+                                <Save className="h-4 w-4" />
+                              )}
+                              <span>
+                                {isSaving
+                                  ? "Menyimpan..."
+                                  : isSaved
+                                    ? "Tersimpan"
+                                    : "Simpan"}
+                              </span>
                             </button>
-
-                            {isExtrasOpen ? (
-                              <div className="mt-2 grid grid-cols-1 gap-2 rounded-xl border border-[#EAE2D6] bg-[#FAF7F2]/60 p-2.5">
-                                <div>
-                                  <label className="mb-1 block text-[11px] font-semibold text-[#546B66]">
-                                    ED / Keluar
-                                  </label>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    inputMode="numeric"
-                                    value={row.jml_ed_keluar}
-                                    onChange={(e) =>
-                                      updateField(
-                                        key,
-                                        "jml_ed_keluar",
-                                        e.target.value
-                                      )
-                                    }
-                                    className="h-10 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-right font-mono text-base font-semibold text-[#162E2A] tabular-nums focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="mb-1 block text-[11px] font-semibold text-[#546B66]">
-                                    Keterangan
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={row.keterangan}
-                                    onChange={(e) =>
-                                      updateField(
-                                        key,
-                                        "keterangan",
-                                        e.target.value
-                                      )
-                                    }
-                                    placeholder="Catatan opsional..."
-                                    className="h-10 w-full rounded-xl border border-[#D8D0C2] bg-white px-3 text-sm text-[#162E2A] focus:border-[#0D7A6E] focus:outline-none focus:ring-2 focus:ring-[#0D7A6E]/20"
-                                  />
-                                </div>
-                              </div>
-                            ) : null}
                           </div>
-
-                          {calc.isNegative ? (
-                            <div
-                              role="alert"
-                              className="flex items-center gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFE4E6] px-3 py-2 text-xs font-bold text-[#B4233D]"
-                            >
-                              <AlertTriangle className="h-4 w-4 shrink-0" />
-                              <span>Sisa melebihi total, cek hitungan</span>
-                            </div>
-                          ) : null}
-
-                          {/* Tombol Simpan h-12 full lebar */}
-                          <button
-                            type="button"
-                            onClick={() => void handleSaveRow(row, group.key)}
-                            disabled={isSaving || calc.isNegative}
-                            className={`inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap ${
-                              isSaved
-                                ? "bg-[#0B6E4F]"
-                                : "bg-[#0D7A6E] hover:bg-[#096259]"
-                            }`}
-                          >
-                            {isSaving ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : isSaved ? (
-                              <Check className="h-4 w-4" />
-                            ) : (
-                              <Save className="h-4 w-4" />
-                            )}
-                            <span>
-                              {isSaving
-                                ? "Menyimpan..."
-                                : isSaved
-                                  ? "Tersimpan"
-                                  : "Simpan"}
-                            </span>
-                          </button>
                         </div>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              ) : null}
+              </div>
             </section>
             );
           })}

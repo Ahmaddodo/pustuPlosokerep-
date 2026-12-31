@@ -42,6 +42,52 @@ export function hitungPakai(
   return { value: pakai, isNegative: pakai < 0 };
 }
 
+export function hitungPakaiStok(
+  awal: number | string,
+  masuk: number | string,
+  ed_keluar: number | string,
+  kembali: number | string,
+  sisa: number | string
+): { value: number | null; isNegative: boolean } {
+  if (sisa === "" || sisa === null || sisa === undefined) {
+    return { value: null, isNegative: false };
+  }
+  const pakai =
+    toNumber(awal) +
+    toNumber(masuk) -
+    toNumber(ed_keluar) -
+    toNumber(kembali) -
+    toNumber(sisa);
+  return { value: pakai, isNegative: pakai < 0 };
+}
+
+export function formatWaktuUpdateWIB(isoOrDate?: string | Date | null): string {
+  const d =
+    isoOrDate instanceof Date
+      ? isoOrDate
+      : isoOrDate
+        ? new Date(isoOrDate)
+        : new Date();
+  if (Number.isNaN(d.getTime())) {
+    return typeof isoOrDate === "string" ? isoOrDate : "-";
+  }
+  try {
+    const formatted = new Intl.DateTimeFormat("id-ID", {
+      timeZone: "Asia/Jakarta",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).format(d);
+    return `${formatted} WIB`;
+  } catch {
+    return d.toLocaleString("id-ID");
+  }
+}
+
 export function normalizeDateInput(dateStr: string | null | undefined): string {
   if (!dateStr) return "";
   const trimmed = String(dateStr).trim();

@@ -60,15 +60,19 @@ export interface StokBatch {
   tanggal_ed: string;
   awal: number | string;
   masuk: number | string;
-  sisa_fisik: number | string;
+  ed_keluar?: number | string;
   kembali: number | string;
-  jml_ed_keluar: number | string;
   pakai: number | string;
+  sisa?: number | string;
+  sisa_fisik: number | string;
+  jml_ed_keluar: number | string;
   keterangan: string;
   ed_level: EdLevel;
   ed_sisa_hari: number | string | null;
   min_stok?: number | string;
   stok_min?: number | string;
+  updated_at?: string;
+  updated_by?: string;
   isNew?: boolean;
 }
 
