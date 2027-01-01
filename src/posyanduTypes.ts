@@ -24,6 +24,10 @@ export type NormalGangguan = "Normal" | "Gangguan" | "";
 export type JenisKunjungan = "Baru" | "Lama" | string;
 export type MejaAktif = 1 | 2 | 4 | 5;
 export type EvaluasiKesepakatan = "Tercapai" | "Sebagian" | "Belum" | "";
+export type StatusRujukan =
+  | "Belum ke Faskes"
+  | "Sudah ke Pustu"
+  | "Sudah ke Puskesmas";
 
 export interface RiwayatPenyakitFlags {
   hipertensi?: boolean;
@@ -172,6 +176,9 @@ export interface KunjunganPosyandu {
   alasan_rujuk?: string;
   rujuk_manual?: boolean | YaTidak;
   alasan_rujuk_manual?: string;
+  tujuan_rujuk?: string;
+  status_rujukan?: StatusRujukan | string;
+  tanggal_tindak_lanjut?: string;
   skor_puma?: number | string;
   skor_tbc?: number | string;
   skor_skilas?: number | string;

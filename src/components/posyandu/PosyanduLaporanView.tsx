@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ClipboardList,
   FileBarChart2,
   FileDown,
+  HeartPulse,
   Loader2,
   Lock,
+  PieChart,
   Printer,
   RefreshCw,
   Search,
   Settings2,
   UserCheck,
   Users,
+  UserX,
 } from "lucide-react";
 import {
   laporanBulananApi,
@@ -26,6 +31,7 @@ import type {
   PosyanduAuthSession,
   SasaranPosyandu,
   SasaranRiilRow,
+  StatusRujukan,
 } from "../../posyanduTypes";
 import { formatTanggalID, NAMA_BULAN, normalizeDateInput, toNumber } from "../../utils/format";
 import {
@@ -37,6 +43,7 @@ import type { GeneratedPdfResult } from "../../utils/pdfLaporan";
 import {
   getAlasanRujuk,
   getKelompokUsia,
+  getKunjunganTanggal,
   getPosyanduRoleLabel,
   getTodayISO,
   hitungUmur,
@@ -68,13 +75,50 @@ import {
   type CoverageCell,
   type LaporanDataSasaranResult,
 } from "../../utils/sasaranRiil";
+import {
+  generateCakupanSasaran5Pdf,
+  generateLansiaSkilasAksPdf,
+  generateRujukanPdf,
+  generateSkriningPtmPdf,
+  generateTidakHadirPdf,
+} from "../../utils/pdfPosyanduTambahan";
+import {
+  computeCakupanSasaran5Report,
+  computeLansiaSkilasAksReport,
+  computeRujukanReport,
+  computeSkriningPtmReport,
+  computeTidakHadirReport,
+  filterKunjunganBulan,
+} from "../../utils/posyanduLaporanTambahan";
+import {
+  TabCakupanSasaran5View,
+  TabLansiaSkilasAksView,
+  TabRujukanView,
+  TabSkriningPtmView,
+  TabTidakHadirView,
+} from "./LaporanTabTambahan";
 import { SasaranRiilSettingsView } from "./SasaranRiilSettingsView";
 
 type LaporanTab =
   | "rekap_bulanan"
   | "kartu_bantu"
   | "data_sasaran"
-  | "sasaran_riil";
+  | "sasaran_riil"
+  | "rujukan"
+  | "tidak_hadir"
+  | "skrining_ptm"
+  | "lansia_skilas_aks"
+  | "cakupan_sasaran";
+
+function isExtraTab(tab: LaporanTab): boolean {
+  return (
+    tab === "rujukan" ||
+    tab === "tidak_hadir" ||
+    tab === "skrining_ptm" ||
+    tab === "lansia_skilas_aks" ||
+    tab === "cakupan_sasaran"
+  );
+}
 
 function CoverageRow({
   label,
@@ -228,6 +272,11 @@ export function PosyanduLaporanView({
     useState<LaporanDataSasaranResult | null>(null);
   const [loadingDataSasaran, setLoadingDataSasaran] = useState(false);
 
+  // State E: 5 Tab Laporan Tambahan
+  const [extraSasaranList, setExtraSasaranList] = useState<SasaranPosyandu[]>([]);
+  const [extraKunjunganAll, setExtraKunjunganAll] = useState<KunjunganPosyandu[]>([]);
+  const [loadingExtra, setLoadingExtra] = useState(false);
+
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfReady, setPdfReady] = useState<GeneratedPdfResult | null>(null);
@@ -236,6 +285,7 @@ export function PosyanduLaporanView({
   const riwayatReqSeqRef = useRef(0);
   const rekapReqSeqRef = useRef(0);
   const dataSasaranReqSeqRef = useRef(0);
+  const extraReqSeqRef = useRef(0);
 
   const yearOptions = useMemo(() => {
     const y = defaultPeriod.tahun;
@@ -501,6 +551,86 @@ export function PosyanduLaporanView({
     [auth, posyandu, bulan, tahun, loadSasaranRiil, onToast]
   );
 
+  const loadExtraData = useCallback(async () => {
+    const seq = ++extraReqSeqRef.current;
+    setLoadingExtra(true);
+    setErrorMsg(null);
+    setPdfReady(null);
+    try {
+      const targetPosList = posyandu === 0 ? [...POSYANDU_LIST] : [posyandu];
+
+      const [sasResults, kunResults] = await Promise.all([
+        Promise.allSettled(
+          targetPosList.map((posNum) => listSasaranApi(auth, posNum))
+        ),
+        Promise.allSettled(
+          targetPosList.map(async (posNum) => {
+            try {
+              return await listKunjunganApi(auth, { posyandu: posNum });
+            } catch {
+              return await listKunjunganApi(auth, { posyandu: posNum, tahun });
+            }
+          })
+        ),
+      ]);
+
+      if (activeTab === "cakupan_sasaran") {
+        await loadSasaranRiil();
+      }
+
+      if (seq !== extraReqSeqRef.current) return;
+
+      const sasMerged: SasaranPosyandu[] = [];
+      sasResults.forEach((res, idx) => {
+        if (res.status === "fulfilled") {
+          const posNum = targetPosList[idx];
+          sasMerged.push(
+            ...res.value.map((s) => ({
+              ...s,
+              posyandu: s.posyandu || posNum,
+            }))
+          );
+        }
+      });
+
+      const kunMerged: KunjunganPosyandu[] = [];
+      let anyKunError: string | null = null;
+      kunResults.forEach((res, idx) => {
+        if (res.status === "fulfilled") {
+          const posNum = targetPosList[idx];
+          kunMerged.push(
+            ...res.value.map((k) => ({
+              ...k,
+              posyandu: k.posyandu || posNum,
+            }))
+          );
+        } else if (!anyKunError) {
+          anyKunError =
+            res.reason instanceof Error
+              ? res.reason.message
+              : "Sebagian data kunjungan tidak dapat dimuat.";
+        }
+      });
+
+      setExtraSasaranList(sasMerged);
+      setExtraKunjunganAll(kunMerged);
+      if (anyKunError && kunMerged.length === 0) {
+        setErrorMsg(anyKunError);
+        onToast("error", anyKunError);
+      }
+    } catch (err) {
+      if (seq !== extraReqSeqRef.current) return;
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Gagal memuat data laporan tambahan.";
+      setErrorMsg(msg);
+      onToast("error", msg);
+    } finally {
+      if (seq === extraReqSeqRef.current) setLoadingExtra(false);
+    }
+  }, [auth, posyandu, tahun, activeTab, loadSasaranRiil, onToast]);
+
   useEffect(() => {
     setPdfReady(null);
     if (activeTab === "kartu_bantu") {
@@ -511,8 +641,17 @@ export function PosyanduLaporanView({
       void loadDataSasaran();
     } else if (activeTab === "sasaran_riil") {
       void loadSasaranRiil();
+    } else if (isExtraTab(activeTab)) {
+      void loadExtraData();
     }
-  }, [activeTab, loadSasaran, loadRekapBulanan, loadDataSasaran, loadSasaranRiil]);
+  }, [
+    activeTab,
+    loadSasaran,
+    loadRekapBulanan,
+    loadDataSasaran,
+    loadSasaranRiil,
+    loadExtraData,
+  ]);
 
   useEffect(() => {
     if (activeTab === "kartu_bantu") {
@@ -579,6 +718,112 @@ export function PosyanduLaporanView({
       ? `Posyandu ILP ${posyandu} Plosokerep`
       : "Posyandu ILP Plosokerep";
 
+  const extraKunjunganBulan = useMemo(
+    () => filterKunjunganBulan(extraKunjunganAll, bulan, tahun),
+    [extraKunjunganAll, bulan, tahun]
+  );
+
+  const rujukanReport = useMemo(
+    () =>
+      computeRujukanReport(
+        extraKunjunganBulan,
+        extraSasaranList,
+        bulan,
+        tahun,
+        posyandu
+      ),
+    [extraKunjunganBulan, extraSasaranList, bulan, tahun, posyandu]
+  );
+
+  const tidakHadirReport = useMemo(
+    () =>
+      computeTidakHadirReport(
+        extraSasaranList,
+        extraKunjunganBulan,
+        extraKunjunganAll,
+        bulan,
+        tahun
+      ),
+    [extraSasaranList, extraKunjunganBulan, extraKunjunganAll, bulan, tahun]
+  );
+
+  const skriningPtmReport = useMemo(
+    () =>
+      computeSkriningPtmReport(
+        extraKunjunganBulan,
+        extraSasaranList,
+        bulan,
+        tahun
+      ),
+    [extraKunjunganBulan, extraSasaranList, bulan, tahun]
+  );
+
+  const lansiaSkilasAksReport = useMemo(
+    () =>
+      computeLansiaSkilasAksReport(
+        extraKunjunganBulan,
+        extraSasaranList,
+        bulan,
+        tahun
+      ),
+    [extraKunjunganBulan, extraSasaranList, bulan, tahun]
+  );
+
+  const cakupanSasaran5Reports = useMemo(() => {
+    const targetPosList = posyandu === 0 ? [...POSYANDU_LIST] : [posyandu];
+    const sasaranRiilAvailable =
+      !sasaranRiilUsingFallback && sasaranRiilRows.length > 0;
+    return targetPosList.map((posNum) =>
+      computeCakupanSasaran5Report({
+        posyandu: posNum,
+        bulan,
+        tahun,
+        sasaranList: extraSasaranList.filter(
+          (s) => Number(s.posyandu_sasaran || s.posyandu || posNum) === posNum
+        ),
+        kunjunganBulan: extraKunjunganBulan.filter(
+          (k) => Number(k.posyandu || posNum) === posNum
+        ),
+        sasaranRiilRows,
+        sasaranRiilAvailable,
+      })
+    );
+  }, [
+    posyandu,
+    bulan,
+    tahun,
+    extraSasaranList,
+    extraKunjunganBulan,
+    sasaranRiilRows,
+    sasaranRiilUsingFallback,
+  ]);
+
+  const handleRujukanRowUpdated = useCallback(
+    (rowKey: string, statusRujukan: StatusRujukan, tanggalTL: string) => {
+      const targetRow = rujukanReport.rows.find((r) => r.key === rowKey);
+      if (!targetRow) return;
+      setExtraKunjunganAll((prev) =>
+        prev.map((k) => {
+          const sameId =
+            Boolean(targetRow.id_kunjungan) &&
+            String(k.id_kunjungan || "").trim() === targetRow.id_kunjungan;
+          const sameFallback =
+            !targetRow.id_kunjungan &&
+            String(k.id_sasaran || "").trim() === targetRow.id_sasaran &&
+            getKunjunganTanggal(k) === targetRow.tanggal_rujuk &&
+            Number(k.posyandu || targetRow.posyandu) === targetRow.posyandu;
+          if (!sameId && !sameFallback) return k;
+          return {
+            ...k,
+            status_rujukan: statusRujukan,
+            tanggal_tindak_lanjut: tanggalTL,
+          };
+        })
+      );
+    },
+    [rujukanReport.rows]
+  );
+
   const periodeLabel = `${NAMA_BULAN[bulan - 1] ?? bulan} ${tahun}`;
   const isBusy =
     activeTab === "kartu_bantu"
@@ -587,7 +832,11 @@ export function PosyanduLaporanView({
         ? loadingRekap
         : activeTab === "data_sasaran"
           ? loadingDataSasaran || loadingSasaranRiil
-          : loadingSasaranRiil;
+          : activeTab === "sasaran_riil"
+            ? loadingSasaranRiil
+            : activeTab === "cakupan_sasaran"
+              ? loadingExtra || loadingSasaranRiil
+              : loadingExtra;
 
   const canExport =
     activeTab === "kartu_bantu"
@@ -596,7 +845,12 @@ export function PosyanduLaporanView({
         ? rekapList.length > 0 && !loadingRekap
         : activeTab === "data_sasaran"
           ? Boolean(dataSasaranReport) && !loadingDataSasaran
-          : false;
+          : activeTab === "sasaran_riil"
+            ? false
+            : !loadingExtra &&
+              (activeTab === "cakupan_sasaran"
+                ? cakupanSasaran5Reports.length > 0
+                : true);
 
   const handleRefresh = () => {
     setPdfReady(null);
@@ -607,8 +861,10 @@ export function PosyanduLaporanView({
       void loadRekapBulanan();
     } else if (activeTab === "data_sasaran") {
       void loadDataSasaran();
-    } else {
+    } else if (activeTab === "sasaran_riil") {
       void loadSasaranRiil();
+    } else if (isExtraTab(activeTab)) {
+      void loadExtraData();
     }
   };
 
@@ -628,6 +884,21 @@ export function PosyanduLaporanView({
         );
       } else if (activeTab === "data_sasaran" && dataSasaranReport) {
         res = generateLaporanDataSasaranPdf(dataSasaranReport, bulan, tahun);
+      } else if (activeTab === "rujukan") {
+        res = generateRujukanPdf(rujukanReport, posyandu, bulan, tahun);
+      } else if (activeTab === "tidak_hadir") {
+        res = generateTidakHadirPdf(tidakHadirReport, posyandu, bulan, tahun);
+      } else if (activeTab === "skrining_ptm") {
+        res = generateSkriningPtmPdf(skriningPtmReport, posyandu, bulan, tahun);
+      } else if (activeTab === "lansia_skilas_aks") {
+        res = generateLansiaSkilasAksPdf(
+          lansiaSkilasAksReport,
+          posyandu,
+          bulan,
+          tahun
+        );
+      } else if (activeTab === "cakupan_sasaran") {
+        res = generateCakupanSasaran5Pdf(cakupanSasaran5Reports, bulan, tahun);
       } else {
         res = generateRekapitulasiKemenkesPdf(rekapList, bulan, tahun);
       }
@@ -696,18 +967,18 @@ export function PosyanduLaporanView({
           ) : null}
         </div>
 
-        {/* Pilihan jenis laporan */}
+        {/* Pilihan jenis laporan (bisa digeser horizontal di HP) */}
         <div
           role="tablist"
           aria-label="Jenis laporan Posyandu ILP"
-          className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4"
+          className="mt-3 flex gap-2 overflow-x-auto pb-1 lg:flex-wrap lg:overflow-visible"
         >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === "rekap_bulanan"}
             onClick={() => setActiveTab("rekap_bulanan")}
-            className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors sm:text-sm ${
+            className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
               activeTab === "rekap_bulanan"
                 ? "border-[#0F766E] bg-[#0F766E] text-white"
                 : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
@@ -721,7 +992,7 @@ export function PosyanduLaporanView({
             role="tab"
             aria-selected={activeTab === "kartu_bantu"}
             onClick={() => setActiveTab("kartu_bantu")}
-            className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors sm:text-sm ${
+            className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
               activeTab === "kartu_bantu"
                 ? "border-[#0F766E] bg-[#0F766E] text-white"
                 : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
@@ -735,7 +1006,7 @@ export function PosyanduLaporanView({
             role="tab"
             aria-selected={activeTab === "data_sasaran"}
             onClick={() => setActiveTab("data_sasaran")}
-            className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors sm:text-sm ${
+            className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
               activeTab === "data_sasaran"
                 ? "border-[#0F766E] bg-[#0F766E] text-white"
                 : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
@@ -749,7 +1020,7 @@ export function PosyanduLaporanView({
             role="tab"
             aria-selected={activeTab === "sasaran_riil"}
             onClick={() => setActiveTab("sasaran_riil")}
-            className={`flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors sm:text-sm ${
+            className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
               activeTab === "sasaran_riil"
                 ? "border-[#0F766E] bg-[#0F766E] text-white"
                 : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
@@ -757,6 +1028,76 @@ export function PosyanduLaporanView({
           >
             <Settings2 className="h-4 w-4 shrink-0" />
             <span>Sasaran Riil</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "rujukan"}
+            onClick={() => setActiveTab("rujukan")}
+            className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
+              activeTab === "rujukan"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
+            }`}
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>Rujukan &amp; Tindak Lanjut</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "tidak_hadir"}
+            onClick={() => setActiveTab("tidak_hadir")}
+            className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
+              activeTab === "tidak_hadir"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
+            }`}
+          >
+            <UserX className="h-4 w-4 shrink-0" />
+            <span>Tidak Hadir</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "skrining_ptm"}
+            onClick={() => setActiveTab("skrining_ptm")}
+            className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
+              activeTab === "skrining_ptm"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
+            }`}
+          >
+            <Activity className="h-4 w-4 shrink-0" />
+            <span>Skrining PTM</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "lansia_skilas_aks"}
+            onClick={() => setActiveTab("lansia_skilas_aks")}
+            className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
+              activeTab === "lansia_skilas_aks"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
+            }`}
+          >
+            <HeartPulse className="h-4 w-4 shrink-0" />
+            <span>Lansia SKILAS &amp; AKS</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "cakupan_sasaran"}
+            onClick={() => setActiveTab("cakupan_sasaran")}
+            className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
+              activeTab === "cakupan_sasaran"
+                ? "border-[#0F766E] bg-[#0F766E] text-white"
+                : "border-[#D8D0C2] bg-[#FCFBF8] text-[#2F4843] hover:bg-[#F5F1E8]"
+            }`}
+          >
+            <PieChart className="h-4 w-4 shrink-0" />
+            <span>Cakupan Sasaran</span>
           </button>
         </div>
 
@@ -1759,6 +2100,48 @@ export function PosyanduLaporanView({
             onToast={onToast}
           />
         )
+      ) : null}
+
+      {/* =========== 1–5. TAB LAPORAN TAMBAHAN =========== */}
+      {isExtraTab(activeTab) ? (
+        loadingExtra || (activeTab === "cakupan_sasaran" && loadingSasaranRiil) ? (
+          <div className="flex items-center justify-center gap-2 rounded-2xl border border-[#E5DDD0] bg-white py-12 text-sm text-[#546B66] print:hidden">
+            <Loader2 className="h-5 w-5 animate-spin text-[#0F766E]" />
+            <span>Memuat data laporan Posyandu ILP...</span>
+          </div>
+        ) : activeTab === "rujukan" ? (
+          <TabRujukanView
+            auth={auth}
+            report={rujukanReport}
+            posyandu={posyandu}
+            periodeLabel={periodeLabel}
+            onRowUpdated={handleRujukanRowUpdated}
+            onToast={onToast}
+          />
+        ) : activeTab === "tidak_hadir" ? (
+          <TabTidakHadirView
+            report={tidakHadirReport}
+            posyandu={posyandu}
+            periodeLabel={periodeLabel}
+          />
+        ) : activeTab === "skrining_ptm" ? (
+          <TabSkriningPtmView
+            report={skriningPtmReport}
+            posyandu={posyandu}
+            periodeLabel={periodeLabel}
+          />
+        ) : activeTab === "lansia_skilas_aks" ? (
+          <TabLansiaSkilasAksView
+            report={lansiaSkilasAksReport}
+            posyandu={posyandu}
+            periodeLabel={periodeLabel}
+          />
+        ) : activeTab === "cakupan_sasaran" ? (
+          <TabCakupanSasaran5View
+            reports={cakupanSasaran5Reports}
+            periodeLabel={periodeLabel}
+          />
+        ) : null
       ) : null}
     </div>
   );

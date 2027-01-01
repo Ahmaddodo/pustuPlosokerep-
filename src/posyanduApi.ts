@@ -305,6 +305,31 @@ export function simpanKunjunganApi(
   );
 }
 
+export function updateStatusRujukanApi(
+  auth: PosyanduAuthSession,
+  params: {
+    id_kunjungan: string;
+    status_rujukan: string;
+    tanggal_tindak_lanjut: string;
+  }
+): Promise<{
+  id_kunjungan?: string;
+  posyandu?: number;
+  status_rujukan?: string;
+  tanggal_tindak_lanjut?: string;
+}> {
+  return callPosyanduApi(
+    "update_status_rujukan",
+    auth.username,
+    auth.password,
+    {
+      id_kunjungan: params.id_kunjungan,
+      status_rujukan: params.status_rujukan,
+      tanggal_tindak_lanjut: params.tanggal_tindak_lanjut,
+    }
+  );
+}
+
 export function hapusKunjunganApi(
   auth: PosyanduAuthSession,
   id_kunjungan: string,
