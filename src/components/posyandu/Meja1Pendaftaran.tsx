@@ -43,6 +43,13 @@ import {
   isSasaranPerluDiperiksa,
   resolvePosyanduFromWilayah,
 } from "../../utils/sasaranRiil";
+import {
+  formatUmurLabel,
+  getKlasterFromDates,
+  hitungUmurBulan,
+  isKlasterAnak,
+  type KlasterUsia,
+} from "../../utils/whoAnak";
 
 interface Meja1PendaftaranProps {
   auth: PosyanduAuthSession;
@@ -51,7 +58,8 @@ interface Meja1PendaftaranProps {
   sasaranList: SasaranPosyandu[];
   loadingSasaran: boolean;
   registeredIdsToday: Set<string>;
-  filterKelompok?: "semua" | "Dewasa" | "Lansia";
+  filterKelompok?: "semua" | KlasterUsia;
+  onChangeFilterKelompok?: (next: "semua" | KlasterUsia) => void;
   onSasaranCreated: (newSasaran: SasaranPosyandu) => void;
   onRegisteredToMeja2: (kunjungan: KunjunganPosyandu) => void;
   onReloadAntrian?: () => void;
@@ -216,9 +224,12 @@ export function buildSasaranPayload(
   posyandu: number,
   namaTrimmed: string,
   tglLahirNormalized: string,
-  idSasaran?: string
+  idSasaran?: string,
+  isAnak = false,
+  refTanggal?: string
 ): Record<string, unknown> {
   const wilayah = resolvePosyanduFromWilayah(form.rt_rw, form.alamat, posyandu);
+  const klasterAuto = getKlasterFromDates(tglLahirNormalized, refTanggal);
   return {
     ...(idSasaran ? { id_sasaran: idSasaran } : {}),
     posyandu: Number(posyandu),
@@ -227,36 +238,51 @@ export function buildSasaranPayload(
     nama: namaTrimmed,
     nik: form.nik.trim(),
     tanggal_lahir: tglLahirNormalized,
+    ...(klasterAuto ? { kelompok: klasterAuto } : {}),
     jenis_kelamin: form.jenis_kelamin,
     alamat: form.alamat.trim(),
     rt_rw: form.rt_rw.trim(),
     no_hp: form.no_hp.trim(),
-    status_perkawinan: form.status_perkawinan.trim(),
-    pekerjaan: form.pekerjaan.trim(),
-    riwayat_keluarga: formatRiwayatText(form.riwayat_keluarga),
-    riwayat_diri: formatRiwayatText(form.riwayat_diri),
-    merokok: form.merokok,
-    tinggi_gula: form.tinggi_gula,
-    tinggi_garam: form.tinggi_garam,
-    tinggi_lemak: form.tinggi_lemak,
+    status_perkawinan: isAnak ? "" : form.status_perkawinan.trim(),
+    pekerjaan: isAnak ? "" : form.pekerjaan.trim(),
+    riwayat_keluarga:
+      form.riwayat_keluarga.length > 0
+        ? formatRiwayatText(form.riwayat_keluarga)
+        : isAnak
+          ? "Tidak Ada"
+          : "",
+    riwayat_diri:
+      form.riwayat_diri.length > 0
+        ? formatRiwayatText(form.riwayat_diri)
+        : isAnak
+          ? "Tidak Ada"
+          : "",
+    merokok: isAnak ? "Tidak" : form.merokok,
+    tinggi_gula: isAnak ? "Tidak" : form.tinggi_gula,
+    tinggi_garam: isAnak ? "Tidak" : form.tinggi_garam,
+    tinggi_lemak: isAnak ? "Tidak" : form.tinggi_lemak,
   };
 }
 
-export function toISODateOnly(raw: string | null | undefined): string {
-  if (!raw) return "";
-  const trimmed = String(raw).trim();
-  if (!trimmed) return "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) return trimmed.slice(0, 10);
-  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
-  if (dmy) {
-    const day = dmy[1].padStart(2, "0");
-    const month = dmy[2].padStart(2, "0");
-    const year = dmy[3];
-    return `${year}-${month}-${day}`;
+export function toISODateOnly(
+  raw: string | number | Date | null | undefined
+): string {
+  if (raw === null || raw === undefined || raw === "") return "";
+  const normalized = normalizeDateInput(raw);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
+  if (!match) return "";
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (
+    check.getUTCFullYear() !== y ||
+    check.getUTCMonth() !== m - 1 ||
+    check.getUTCDate() !== d
+  ) {
+    return "";
   }
-  const normalized = normalizeDateInput(trimmed);
-  return /^\d{4}-\d{2}-\d{2}$/.test(normalized) ? normalized : "";
+  return normalized;
 }
 
 export function hydrateSasaranDraft(draftKey: string): SasaranFormState {
@@ -337,9 +363,21 @@ export function validateSasaranForm(
     };
   }
   const umurValid = hitungUmur(tglLahirNormalized, refTanggal);
-  if (umurValid !== null && umurValid < 18) {
+  const umurBulan = hitungUmurBulan(tglLahirNormalized, refTanggal);
+  const isAnak = umurBulan !== null && umurBulan <= 71;
+
+  if (!isAnak && umurValid !== null && umurValid < 18) {
     return {
-      error: "Tahap ini hanya untuk Dewasa (≥18 tahun) dan Lansia (≥60 tahun).",
+      error:
+        "Usia 6–17 tahun (Anak Sekolah & Remaja) belum dibuka. Pilih Bayi/Balita/Apras (0–71 bln) atau Dewasa/Lansia (≥18 th).",
+      nama: namaTrimmed,
+      tanggal_lahir: tglLahirNormalized,
+      umur: umurValid,
+    };
+  }
+  if (isAnak) {
+    return {
+      error: null,
       nama: namaTrimmed,
       tanggal_lahir: tglLahirNormalized,
       umur: umurValid,
@@ -402,9 +440,101 @@ export function validateSasaranForm(
   };
 }
 
+const INACTIVE_SASARAN_KEYWORDS = [
+  "nonaktif",
+  "non-aktif",
+  "non aktif",
+  "tidak aktif",
+  "meninggal",
+  "pindah",
+  "keluar",
+  "wafat",
+  "hapus",
+  "inactive",
+];
+
+function isSasaranAktifMeja1(s: SasaranPosyandu): boolean {
+  const fields: unknown[] = [s.status, s.status_aktif];
+  for (const raw of fields) {
+    if (raw === false || raw === 0) return false;
+    const txt = String(raw ?? "").trim().toLowerCase();
+    if (!txt) continue;
+    if (txt === "false" || txt === "0" || txt === "tidak") return false;
+    if (INACTIVE_SASARAN_KEYWORDS.some((kw) => txt.includes(kw))) return false;
+  }
+  return true;
+}
+
 function getSasaranBirthDate(s: SasaranPosyandu): string {
-  const raw = s.tanggal_lahir || (typeof s.tgl_lahir === "string" ? s.tgl_lahir : "");
-  return toISODateOnly(raw);
+  const candidates: unknown[] = [
+    s.tanggal_lahir,
+    s.tgl_lahir,
+    s["tanggalLahir"],
+    s["tglLahir"],
+    s["dob"],
+    s["birth_date"],
+  ];
+  for (const raw of candidates) {
+    if (raw === null || raw === undefined || String(raw).trim() === "") continue;
+    const iso = toISODateOnly(raw as string | number | Date);
+    if (iso) return iso;
+  }
+  return "";
+}
+
+type Meja1KlasterTab = "semua" | KlasterUsia;
+
+const MEJA1_KLASTER_TABS: ReadonlyArray<{
+  key: Meja1KlasterTab;
+  label: string;
+  activeClass: string;
+  inactiveClass: string;
+}> = [
+  {
+    key: "semua",
+    label: "Semua",
+    activeClass: "border-[#0F766E] bg-[#0F766E] text-white shadow-xs",
+    inactiveClass: "border-[#D8D0C2] bg-white text-[#2F4843] hover:bg-[#F5F1E8]",
+  },
+  {
+    key: "Bayi",
+    label: "Bayi",
+    activeClass: "border-[#0369A1] bg-[#0369A1] text-white shadow-xs",
+    inactiveClass: "border-[#BAE6FD] bg-[#F0F9FF] text-[#0369A1] hover:bg-[#E0F2FE]",
+  },
+  {
+    key: "Balita",
+    label: "Balita",
+    activeClass: "border-[#047857] bg-[#047857] text-white shadow-xs",
+    inactiveClass: "border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]",
+  },
+  {
+    key: "Apras",
+    label: "Apras",
+    activeClass: "border-[#4338CA] bg-[#4338CA] text-white shadow-xs",
+    inactiveClass: "border-[#C7D2FE] bg-[#EEF2FF] text-[#4338CA] hover:bg-[#E0E7FF]",
+  },
+  {
+    key: "Dewasa",
+    label: "Dewasa",
+    activeClass: "border-[#0F766E] bg-[#0F766E] text-white shadow-xs",
+    inactiveClass: "border-[#BEE3DA] bg-[#E7F5F1] text-[#0D6B5F] hover:bg-[#D5EEE7]",
+  },
+  {
+    key: "Lansia",
+    label: "Lansia",
+    activeClass: "border-[#A83B64] bg-[#A83B64] text-white shadow-xs",
+    inactiveClass: "border-[#F2C9D8] bg-[#FCE8EF] text-[#9A2F58] hover:bg-[#F9D6E3]",
+  },
+];
+
+interface ClassifiedSasaran {
+  sasaran: SasaranPosyandu;
+  dobISO: string;
+  umurBulan: number | null;
+  umurTahun: number | null;
+  dobValid: boolean;
+  klaster: KlasterUsia | "";
 }
 
 export function Meja1Pendaftaran({
@@ -414,13 +544,20 @@ export function Meja1Pendaftaran({
   sasaranList,
   loadingSasaran,
   registeredIdsToday,
-  filterKelompok = "semua",
+  filterKelompok,
+  onChangeFilterKelompok,
   onSasaranCreated,
   onRegisteredToMeja2,
   onReloadAntrian,
   onFormOpenChange,
   onToast,
 }: Meja1PendaftaranProps) {
+  const [internalFilter, setInternalFilter] = useState<Meja1KlasterTab>("semua");
+  const activeKlaster: Meja1KlasterTab = filterKelompok ?? internalFilter;
+  const handleSelectKlaster = (next: Meja1KlasterTab) => {
+    setInternalFilter(next);
+    onChangeFilterKelompok?.(next);
+  };
   const [search, setSearch] = useState("");
   const [showNewForm, setShowNewForm] = useState(false);
   const [editingSasaran, setEditingSasaran] = useState<SasaranPosyandu | null>(
@@ -469,27 +606,86 @@ export function Meja1Pendaftaran({
     () => hitungUmur(normalizedBirthDate, tanggal),
     [normalizedBirthDate, tanggal]
   );
-  const kelompokAuto = useMemo(() => getKelompokUsia(umurAuto), [umurAuto]);
+  const umurBulanAuto = useMemo(
+    () => hitungUmurBulan(normalizedBirthDate, tanggal),
+    [normalizedBirthDate, tanggal]
+  );
+  const isAnakForm = umurBulanAuto !== null && umurBulanAuto <= 71;
+  const kelompokAuto = useMemo(
+    () =>
+      getKlasterFromDates(normalizedBirthDate, tanggal) ||
+      getKelompokUsia(umurAuto),
+    [normalizedBirthDate, tanggal, umurAuto]
+  );
+
+  // Satu sumber data untuk jumlah tab dan daftar sasaran:
+  // Hanya sasaran aktif posyandu terpilih, klaster dihitung murni dari tanggal lahir
+  // terhadap tanggal pelayanan (tanpa fallback ke klaster/umur lama yang mungkin salah).
+  const classifiedSasaran = useMemo<ClassifiedSasaran[]>(() => {
+    return sasaranList
+      .filter((s) => {
+        if (!s) return false;
+        if (!isSasaranAktifMeja1(s)) return false;
+        const rawPos = s.posyandu;
+        if (rawPos !== undefined && rawPos !== null && String(rawPos).trim() !== "") {
+          const p = Number(rawPos);
+          if (Number.isInteger(p) && p >= 1 && p <= 4 && p !== posyandu) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .map((s) => {
+        const dobISO = getSasaranBirthDate(s);
+        const umurBulan = dobISO ? hitungUmurBulan(dobISO, tanggal) : null;
+        const dobValid = Boolean(dobISO && umurBulan !== null);
+        const umurTahun =
+          umurBulan !== null ? Math.floor(umurBulan / 12) : null;
+        const klaster: KlasterUsia | "" =
+          dobValid && umurBulan !== null
+            ? getKlasterFromDates(dobISO, tanggal)
+            : "";
+        return {
+          sasaran: s,
+          dobISO,
+          umurBulan,
+          umurTahun,
+          dobValid,
+          klaster,
+        };
+      });
+  }, [sasaranList, posyandu, tanggal]);
+
+  const klasterCounts = useMemo<Record<Meja1KlasterTab, number>>(() => {
+    const counts: Record<Meja1KlasterTab, number> = {
+      semua: classifiedSasaran.length,
+      Bayi: 0,
+      Balita: 0,
+      Apras: 0,
+      Dewasa: 0,
+      Lansia: 0,
+    };
+    for (const row of classifiedSasaran) {
+      if (row.klaster && row.klaster in counts) {
+        counts[row.klaster] += 1;
+      }
+    }
+    return counts;
+  }, [classifiedSasaran]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return sasaranList.filter((s) => {
-      if (filterKelompok !== "semua") {
-        const age =
-          s.umur !== undefined && s.umur !== ""
-            ? Number(s.umur)
-            : hitungUmur(getSasaranBirthDate(s), tanggal);
-        const klp =
-          s.kelompok || getKelompokUsia(Number.isFinite(age) ? age : null);
-        if (klp !== filterKelompok) return false;
+    return classifiedSasaran.filter((row) => {
+      if (activeKlaster !== "semua" && row.klaster !== activeKlaster) {
+        return false;
       }
       if (!q) return true;
       return (
-        String(s.nama || "").toLowerCase().includes(q) ||
-        String(s.nik || "").toLowerCase().includes(q)
+        String(row.sasaran.nama || "").toLowerCase().includes(q) ||
+        String(row.sasaran.nik || "").toLowerCase().includes(q)
       );
     });
-  }, [sasaranList, search, filterKelompok, tanggal]);
+  }, [classifiedSasaran, search, activeKlaster]);
 
   const openEditSasaran = (s: SasaranPosyandu) => {
     setErrorMsg(null);
@@ -533,12 +729,18 @@ export function Meja1Pendaftaran({
         tanggal
       );
 
+      const birthForDaftar = getSasaranBirthDate(sasaran);
+      const klasterDaftar = birthForDaftar
+        ? getKlasterFromDates(birthForDaftar, tanggal)
+        : getKlasterFromDates("", tanggal, sasaran.kelompok);
+
       const res = await simpanKunjunganApi(auth, {
         meja: 1,
         id_sasaran: sasaran.id_sasaran,
         tanggal,
         posyandu,
         jenis_kunjungan: jenisKunjunganAwal,
+        ...(klasterDaftar ? { kelompok: klasterDaftar } : {}),
       });
 
       const riwayatFinal =
@@ -555,16 +757,24 @@ export function Meja1Pendaftaran({
         tanggal
       );
 
+      const birthRef = String(
+        res?.tanggal_lahir ||
+          (typeof res?.tgl_lahir === "string" ? res.tgl_lahir : "") ||
+          birthForDaftar
+      ).trim();
       const age =
         res?.umur ??
         sasaran.umur ??
-        hitungUmur(sasaran.tanggal_lahir, tanggal) ??
+        hitungUmur(birthRef, tanggal) ??
         "";
       const klp =
-        res?.kelompok ||
-        sasaran.kelompok ||
-        getKelompokUsia(Number(age) || null) ||
-        "Dewasa";
+        getKlasterFromDates(
+          birthRef,
+          tanggal,
+          klasterDaftar || res?.kelompok || sasaran.kelompok
+        ) ||
+        getKelompokUsia(hitungUmur(birthRef, tanggal)) ||
+        String(res?.kelompok || sasaran.kelompok || "").trim();
 
       const merged: KunjunganPosyandu = {
         ...res,
@@ -573,7 +783,7 @@ export function Meja1Pendaftaran({
         tanggal: res?.tanggal || tanggal,
         nama: res?.nama || sasaran.nama,
         nik: res?.nik || sasaran.nik,
-        tanggal_lahir: res?.tanggal_lahir || sasaran.tanggal_lahir,
+        tanggal_lahir: birthRef,
         jenis_kelamin: res?.jenis_kelamin || sasaran.jenis_kelamin,
         umur: age,
         kelompok: klp,
@@ -620,13 +830,16 @@ export function Meja1Pendaftaran({
 
     const { nama: namaTrimmed, tanggal_lahir: tglLahirNormalized, umur: umurValid } =
       validation;
+    const isAnakSave = (hitungUmurBulan(tglLahirNormalized, tanggal) ?? 999) <= 71;
     const isEditing = Boolean(editingSasaran);
     const sasaranPayload = buildSasaranPayload(
       form,
       posyandu,
       namaTrimmed,
       tglLahirNormalized,
-      editingSasaran?.id_sasaran
+      editingSasaran?.id_sasaran,
+      isAnakSave,
+      tanggal
     );
 
     savingNewRef.current = true;
@@ -686,7 +899,10 @@ export function Meja1Pendaftaran({
           toYaTidakOption(saved?.tinggi_lemak ?? form.tinggi_lemak) ||
           form.tinggi_lemak,
         umur: saved?.umur ?? umurValid ?? "",
-        kelompok: saved?.kelompok || getKelompokUsia(umurValid) || "Dewasa",
+        kelompok:
+          getKlasterFromDates(savedBirthNormalized, tanggal, saved?.kelompok) ||
+          getKelompokUsia(umurValid) ||
+          "",
       };
 
       onSasaranCreated(result);
@@ -802,9 +1018,11 @@ export function Meja1Pendaftaran({
                   : "Draft tersimpan otomatis di HP"}
               </p>
             </div>
-            {umurAuto !== null ? (
+            {umurAuto !== null || umurBulanAuto !== null ? (
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#BEE3DA] bg-white px-2.5 py-1 text-[13px] font-bold text-[#0D6B5F] sm:text-xs">
-                <span>{umurAuto} th</span>
+                <span>
+                  {formatUmurLabel(normalizedBirthDate, tanggal, umurAuto)}
+                </span>
                 {kelompokAuto ? <KelompokBadge kelompok={kelompokAuto} /> : null}
               </span>
             ) : null}
@@ -870,9 +1088,12 @@ export function Meja1Pendaftaran({
                   }}
                   className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
                 />
-                {umurAuto !== null && umurAuto < 18 ? (
+                {umurBulanAuto !== null &&
+                umurBulanAuto > 71 &&
+                umurAuto !== null &&
+                umurAuto < 18 ? (
                   <p className="mt-1.5 text-[13px] font-semibold text-[#B4233D] sm:mt-1 sm:text-[11px]">
-                    Hanya untuk usia ≥18 tahun (Dewasa / Lansia).
+                    Usia 6–17 th belum dibuka. Tersedia Bayi/Balita/Apras (0–71 bln) &amp; Dewasa/Lansia (≥18 th).
                   </p>
                 ) : null}
               </div>
@@ -908,7 +1129,7 @@ export function Meja1Pendaftaran({
 
               <div className="min-w-0">
                 <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
-                  No HP
+                  {isAnakForm ? "No HP Orang Tua" : "No HP"}
                 </label>
                 <input
                   type="tel"
@@ -973,164 +1194,172 @@ export function Meja1Pendaftaran({
                 })()}
               </div>
 
-              <div className="min-w-0">
-                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
-                  Status Perkawinan
-                </label>
-                <select
-                  value={form.status_perkawinan}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setForm((prev) => ({ ...prev, status_perkawinan: val }));
-                  }}
-                  className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
-                >
-                  <option value="">Pilih status</option>
-                  <option value="Belum Kawin">Belum Kawin</option>
-                  <option value="Kawin">Kawin</option>
-                  <option value="Cerai Hidup">Cerai Hidup</option>
-                  <option value="Cerai Mati">Cerai Mati</option>
-                </select>
-              </div>
+              {!isAnakForm ? (
+                <>
+                  <div className="min-w-0">
+                    <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
+                      Status Perkawinan
+                    </label>
+                    <select
+                      value={form.status_perkawinan}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setForm((prev) => ({ ...prev, status_perkawinan: val }));
+                      }}
+                      className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
+                    >
+                      <option value="">Pilih status</option>
+                      <option value="Belum Kawin">Belum Kawin</option>
+                      <option value="Kawin">Kawin</option>
+                      <option value="Cerai Hidup">Cerai Hidup</option>
+                      <option value="Cerai Mati">Cerai Mati</option>
+                    </select>
+                  </div>
 
-              <div className="min-w-0">
-                <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
-                  Pekerjaan
-                </label>
-                <input
-                  type="text"
-                  value={form.pekerjaan}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setForm((prev) => ({ ...prev, pekerjaan: val }));
-                  }}
-                  placeholder="Contoh: IRT, Petani, Swasta"
-                  className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
-                />
-              </div>
+                  <div className="min-w-0">
+                    <label className="mb-[6px] block text-[15px] font-medium text-[#1E3B36] sm:mb-1 sm:text-xs sm:font-semibold">
+                      Pekerjaan
+                    </label>
+                    <input
+                      type="text"
+                      value={form.pekerjaan}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setForm((prev) => ({ ...prev, pekerjaan: val }));
+                      }}
+                      placeholder="Contoh: IRT, Petani, Swasta"
+                      className="box-border h-[52px] w-full max-w-full rounded-xl border border-[#D8D0C2] bg-white px-[14px] py-[12px] text-[16px] focus:border-[#0F766E] focus:outline-none sm:h-11 sm:px-3 sm:py-0 sm:text-sm"
+                    />
+                  </div>
+                </>
+              ) : null}
             </div>
           </AccordionSection>
 
-          <AccordionSection title="Riwayat Penyakit Keluarga & Diri" defaultOpen>
-            <div className="space-y-[14px] sm:space-y-4">
-              <div>
-                <p className="mb-[6px] text-[15px] font-medium text-[#1E3B36] sm:mb-2 sm:text-xs sm:font-bold">
-                  Riwayat Penyakit Keluarga *
-                </p>
-                <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-3 sm:gap-2">
-                  {RIWAYAT_PENYAKIT_OPTIONS.map((opt) => {
-                    const selected = form.riwayat_keluarga.includes(opt);
-                    return (
-                      <button
-                        key={`kel-${opt}`}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() =>
-                          setForm((prev) => ({
-                            ...prev,
-                            riwayat_keluarga: toggleRiwayatOption(
-                              prev.riwayat_keluarga,
-                              opt
-                            ),
-                          }))
-                        }
-                        className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-[15px] font-medium transition-colors sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
-                          selected
-                            ? "border-[#0F766E] bg-[#0F766E] font-semibold text-white"
-                            : "border-[#D8D0C2] bg-white text-[#3D5550] hover:bg-[#F5FBF9]"
-                        }`}
-                      >
-                        <span
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border sm:h-4 sm:w-4 ${
-                            selected
-                              ? "border-white bg-white text-[#0F766E]"
-                              : "border-[#B8C4C0] bg-white text-transparent"
-                          }`}
-                          aria-hidden="true"
-                        >
-                          <Check className="h-3.5 w-3.5 stroke-[3] sm:h-3 sm:w-3" />
-                        </span>
-                        <span className="leading-snug">{opt}</span>
-                      </button>
-                    );
-                  })}
+          {!isAnakForm ? (
+            <>
+              <AccordionSection title="Riwayat Penyakit Keluarga & Diri" defaultOpen>
+                <div className="space-y-[14px] sm:space-y-4">
+                  <div>
+                    <p className="mb-[6px] text-[15px] font-medium text-[#1E3B36] sm:mb-2 sm:text-xs sm:font-bold">
+                      Riwayat Penyakit Keluarga *
+                    </p>
+                    <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-3 sm:gap-2">
+                      {RIWAYAT_PENYAKIT_OPTIONS.map((opt) => {
+                        const selected = form.riwayat_keluarga.includes(opt);
+                        return (
+                          <button
+                            key={`kel-${opt}`}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setForm((prev) => ({
+                                ...prev,
+                                riwayat_keluarga: toggleRiwayatOption(
+                                  prev.riwayat_keluarga,
+                                  opt
+                                ),
+                              }))
+                            }
+                            className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-[15px] font-medium transition-colors sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
+                              selected
+                                ? "border-[#0F766E] bg-[#0F766E] font-semibold text-white"
+                                : "border-[#D8D0C2] bg-white text-[#3D5550] hover:bg-[#F5FBF9]"
+                            }`}
+                          >
+                            <span
+                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border sm:h-4 sm:w-4 ${
+                                selected
+                                  ? "border-white bg-white text-[#0F766E]"
+                                  : "border-[#B8C4C0] bg-white text-transparent"
+                              }`}
+                              aria-hidden="true"
+                            >
+                              <Check className="h-3.5 w-3.5 stroke-[3] sm:h-3 sm:w-3" />
+                            </span>
+                            <span className="leading-snug">{opt}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="mb-[6px] text-[15px] font-medium text-[#1E3B36] sm:mb-2 sm:text-xs sm:font-bold">
+                      Riwayat Penyakit Diri Sendiri *
+                    </p>
+                    <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-3 sm:gap-2">
+                      {RIWAYAT_PENYAKIT_OPTIONS.map((opt) => {
+                        const selected = form.riwayat_diri.includes(opt);
+                        return (
+                          <button
+                            key={`diri-${opt}`}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() =>
+                              setForm((prev) => ({
+                                ...prev,
+                                riwayat_diri: toggleRiwayatOption(
+                                  prev.riwayat_diri,
+                                  opt
+                                ),
+                              }))
+                            }
+                            className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-[15px] font-medium transition-colors sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
+                              selected
+                                ? "border-[#0F766E] bg-[#0F766E] font-semibold text-white"
+                                : "border-[#D8D0C2] bg-white text-[#3D5550] hover:bg-[#F5FBF9]"
+                            }`}
+                          >
+                            <span
+                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border sm:h-4 sm:w-4 ${
+                                selected
+                                  ? "border-white bg-white text-[#0F766E]"
+                                  : "border-[#B8C4C0] bg-white text-transparent"
+                              }`}
+                              aria-hidden="true"
+                            >
+                              <Check className="h-3.5 w-3.5 stroke-[3] sm:h-3 sm:w-3" />
+                            </span>
+                            <span className="leading-snug">{opt}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              </AccordionSection>
 
-              <div>
-                <p className="mb-[6px] text-[15px] font-medium text-[#1E3B36] sm:mb-2 sm:text-xs sm:font-bold">
-                  Riwayat Penyakit Diri Sendiri *
-                </p>
-                <div className="grid grid-cols-1 gap-[10px] sm:grid-cols-3 sm:gap-2">
-                  {RIWAYAT_PENYAKIT_OPTIONS.map((opt) => {
-                    const selected = form.riwayat_diri.includes(opt);
-                    return (
-                      <button
-                        key={`diri-${opt}`}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() =>
-                          setForm((prev) => ({
-                            ...prev,
-                            riwayat_diri: toggleRiwayatOption(
-                              prev.riwayat_diri,
-                              opt
-                            ),
-                          }))
-                        }
-                        className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-[15px] font-medium transition-colors sm:min-h-11 sm:gap-2 sm:px-3 sm:py-2 sm:text-xs ${
-                          selected
-                            ? "border-[#0F766E] bg-[#0F766E] font-semibold text-white"
-                            : "border-[#D8D0C2] bg-white text-[#3D5550] hover:bg-[#F5FBF9]"
-                        }`}
-                      >
-                        <span
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border sm:h-4 sm:w-4 ${
-                            selected
-                              ? "border-white bg-white text-[#0F766E]"
-                              : "border-[#B8C4C0] bg-white text-transparent"
-                          }`}
-                          aria-hidden="true"
-                        >
-                          <Check className="h-3.5 w-3.5 stroke-[3] sm:h-3 sm:w-3" />
-                        </span>
-                        <span className="leading-snug">{opt}</span>
-                      </button>
-                    );
-                  })}
+              <AccordionSection title="Perilaku Berisiko" defaultOpen>
+                <div className="space-y-[10px] sm:space-y-2">
+                  <YaTidakToggle
+                    label="Merokok *"
+                    value={form.merokok}
+                    onChange={(v) => setForm((prev) => ({ ...prev, merokok: v }))}
+                    warnWhenYa
+                  />
+                  <YaTidakToggle
+                    label="Sering makan/minum manis *"
+                    value={form.tinggi_gula}
+                    onChange={(v) => setForm((prev) => ({ ...prev, tinggi_gula: v }))}
+                    warnWhenYa
+                  />
+                  <YaTidakToggle
+                    label="Sering makan asin *"
+                    value={form.tinggi_garam}
+                    onChange={(v) => setForm((prev) => ({ ...prev, tinggi_garam: v }))}
+                    warnWhenYa
+                  />
+                  <YaTidakToggle
+                    label="Sering makan berlemak/gorengan *"
+                    value={form.tinggi_lemak}
+                    onChange={(v) => setForm((prev) => ({ ...prev, tinggi_lemak: v }))}
+                    warnWhenYa
+                  />
                 </div>
-              </div>
-            </div>
-          </AccordionSection>
-
-          <AccordionSection title="Perilaku Berisiko" defaultOpen>
-            <div className="space-y-[10px] sm:space-y-2">
-              <YaTidakToggle
-                label="Merokok *"
-                value={form.merokok}
-                onChange={(v) => setForm((prev) => ({ ...prev, merokok: v }))}
-                warnWhenYa
-              />
-              <YaTidakToggle
-                label="Sering makan/minum manis *"
-                value={form.tinggi_gula}
-                onChange={(v) => setForm((prev) => ({ ...prev, tinggi_gula: v }))}
-                warnWhenYa
-              />
-              <YaTidakToggle
-                label="Sering makan asin *"
-                value={form.tinggi_garam}
-                onChange={(v) => setForm((prev) => ({ ...prev, tinggi_garam: v }))}
-                warnWhenYa
-              />
-              <YaTidakToggle
-                label="Sering makan berlemak/gorengan *"
-                value={form.tinggi_lemak}
-                onChange={(v) => setForm((prev) => ({ ...prev, tinggi_lemak: v }))}
-                warnWhenYa
-              />
-            </div>
-          </AccordionSection>
+              </AccordionSection>
+            </>
+          ) : null}
 
           <button
             type="submit"
@@ -1154,10 +1383,43 @@ export function Meja1Pendaftaran({
         </form>
       ) : null}
 
-      {/* Daftar sasaran posyandu */}
+      {/* Tab klaster sasaran Meja 1 */}
       <div className="space-y-2.5 sm:space-y-2">
+        <div
+          role="tablist"
+          aria-label="Filter klaster sasaran Meja 1"
+          className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap sm:gap-1.5"
+        >
+          {MEJA1_KLASTER_TABS.map((tab) => {
+            const isSelected = activeKlaster === tab.key;
+            const count = klasterCounts[tab.key];
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => handleSelectKlaster(tab.key)}
+                className={`inline-flex min-h-[44px] items-center justify-center rounded-xl border px-2.5 py-1.5 text-center text-[13px] font-bold transition-colors sm:min-h-10 sm:px-3 sm:text-xs ${
+                  isSelected ? tab.activeClass : tab.inactiveClass
+                }`}
+              >
+                <span className="whitespace-nowrap">
+                  {tab.label} ({count})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         <p className="text-[13px] font-semibold text-[#546B66] sm:text-xs">
-          Daftar sasaran Posyandu {posyandu} ({filtered.length} orang) — ketuk untuk daftar ke Meja 2
+          {search.trim()
+            ? `Menampilkan ${filtered.length} dari ${klasterCounts[activeKlaster]} sasaran ${
+                activeKlaster === "semua" ? "Posyandu " + posyandu : activeKlaster
+              } untuk "${search.trim()}"`
+            : activeKlaster === "semua"
+              ? `Daftar sasaran aktif Posyandu ${posyandu} (${filtered.length} orang) — ketuk untuk daftar ke Meja 2`
+              : `Daftar sasaran ${activeKlaster} Posyandu ${posyandu} (${filtered.length} orang) — ketuk untuk daftar ke Meja 2`}
         </p>
 
         {loadingSasaran ? (
@@ -1167,19 +1429,28 @@ export function Meja1Pendaftaran({
           </div>
         ) : filtered.length === 0 ? (
           <div className="rounded-2xl border border-[#E5DDD0] bg-white px-4 py-8 text-center text-[15px] text-[#546B66] sm:text-sm">
-            {search
-              ? "Tidak ada sasaran yang cocok dengan pencarian."
-              : "Belum ada data sasaran untuk Posyandu ini. Ketuk Sasaran Baru untuk menambahkan."}
+            {search.trim()
+              ? activeKlaster === "semua"
+                ? `Tidak ada sasaran yang cocok dengan pencarian "${search.trim()}".`
+                : `Tidak ada sasaran ${activeKlaster} yang cocok dengan pencarian "${search.trim()}" di posyandu ini.`
+              : activeKlaster === "semua"
+                ? "Belum ada data sasaran untuk Posyandu ini. Ketuk Sasaran Baru untuk menambahkan."
+                : `Tidak ada sasaran ${activeKlaster} di posyandu ini.`}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-2">
-            {filtered.map((s) => {
-              const umur =
-                s.umur !== undefined && s.umur !== ""
-                  ? Number(s.umur)
-                  : hitungUmur(getSasaranBirthDate(s), tanggal);
-              const kelompok =
-                s.kelompok || getKelompokUsia(Number.isFinite(umur) ? umur : null);
+            {filtered.map((row) => {
+              const s = row.sasaran;
+              const dob = row.dobISO;
+              const kelompok = row.klaster;
+              const isAnakCard = isKlasterAnak(kelompok);
+              const umurLabel = row.dobValid
+                ? isAnakCard
+                  ? formatUmurLabel(dob, tanggal, row.umurTahun)
+                  : row.umurTahun !== null
+                    ? `${row.umurTahun} th`
+                    : ""
+                : "";
               const sudahHariIni = registeredIdsToday.has(
                 String(s.id_sasaran).trim()
               );
@@ -1200,6 +1471,11 @@ export function Meja1Pendaftaran({
                         {s.nama}
                       </span>
                       {kelompok ? <KelompokBadge kelompok={kelompok} /> : null}
+                      {!row.dobValid ? (
+                        <span className="rounded-md border border-[#F3D892] bg-[#FEF9EC] px-1.5 py-0.5 text-[10px] font-bold text-[#9A6200]">
+                          Tanggal lahir belum valid
+                        </span>
+                      ) : null}
                       {isSasaranPerluDiperiksa(s) ? (
                         <span className="rounded-md border border-[#F3D892] bg-[#FEF9EC] px-1.5 py-0.5 text-[10px] font-bold text-[#9A6200]">
                           Perlu diperiksa
@@ -1209,7 +1485,7 @@ export function Meja1Pendaftaran({
                     <p className="mt-1 text-[13px] text-[#546B66] sm:mt-0.5 sm:text-xs">
                       {s.nik ? <span className="font-mono">{s.nik} · </span> : null}
                       <span>{s.jenis_kelamin === "L" ? "L" : s.jenis_kelamin === "P" ? "P" : s.jenis_kelamin || "-"}</span>
-                      {umur !== null && Number.isFinite(umur) ? <span> · {umur} th</span> : null}
+                      {umurLabel ? <span> · {umurLabel}</span> : null}
                     </p>
                   </div>
 

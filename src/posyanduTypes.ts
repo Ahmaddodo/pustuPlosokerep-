@@ -123,11 +123,118 @@ export interface AksData {
   mandi: string;
 }
 
+export interface ImunisasiAnakRecord {
+  id_sasaran: string;
+  antigen: string;
+  tanggal: string;
+  tempat?: string;
+  dicatat_oleh?: string;
+}
+
+export interface KunjunganAnakDetail {
+  bb?: number | string;
+  tb?: number | string;
+  lila?: number | string;
+  posisi_ukur?: "PB" | "TB" | "";
+  lingkar_kepala?: number | string;
+  bb_u_z?: number | null;
+  bb_u_kategori?: string;
+  tb_u_z?: number | null;
+  tb_u_kategori?: string;
+  bb_tb_z?: number | null;
+  bb_tb_kategori?: string;
+  naik_berat?: "Naik" | "Tetap" | "Turun" | "";
+  selisih_bb_gram?: number | null;
+  asi_eksklusif?: YaTidak;
+  mpasi?: YaTidak;
+  vitamin_a?: "Ya" | "Tidak" | "";
+  vitamin_a_jenis?: "Biru" | "Merah" | "";
+  obat_cacing?: YaTidak;
+  kpsp?: "Sesuai" | "Meragukan" | "Menyimpang" | "Tidak Diperiksa" | "";
+  tbc_anak?: YaTidak;
+}
+
+export interface KunjunganPengukuranDetail {
+  bb?: number | string;
+  tb?: number | string;
+  lingkar_perut?: number | string;
+  lila?: number | string;
+  sistol?: number | string;
+  diastol?: number | string;
+  imt?: number | null;
+  kategori_imt?: string;
+  label_td?: string;
+}
+
+export interface KunjunganLabDetail {
+  gds?: number | string;
+  kolesterol?: number | string;
+  asam_urat?: number | string;
+}
+
+export interface KunjunganPtmDetail {
+  kontrasepsi?: YaTidak;
+  jenis_kontrasepsi?: string;
+  faktor_risiko_pilihan?: string[];
+  faktor_risiko_teks?: string;
+  faktor_risiko?: string;
+  merokok?: YaTidak;
+  aktivitas_fisik_kurang?: YaTidak;
+  buah_sayur_kurang?: YaTidak;
+  konsumsi_gula_tinggi?: YaTidak;
+  konsumsi_garam_tinggi?: YaTidak;
+  konsumsi_lemak_tinggi?: YaTidak;
+}
+
+export interface KunjunganMataTelingaDetail {
+  mata_kanan?: NormalGangguan;
+  mata_kiri?: NormalGangguan;
+  telinga_kanan?: NormalGangguan;
+  telinga_kiri?: NormalGangguan;
+}
+
+export interface KunjunganKonsultasiDetail {
+  keluhan?: string;
+  penilaian?: string;
+  hasil_konsultasi?: string;
+  diagnosis_meja4?: string;
+  rujuk_manual?: YaTidak;
+  tujuan_rujuk?: "Pustu" | "Puskesmas" | "";
+  alasan_rujuk_manual?: string;
+}
+
 export interface KunjunganDetail {
+  // Dewasa & Lansia
+  pengukuran?: KunjunganPengukuranDetail;
+  lab?: KunjunganLabDetail;
+  ptm?: KunjunganPtmDetail;
+  mata_telinga?: KunjunganMataTelingaDetail;
   puma?: Partial<PumaData>;
   tbc?: Partial<TbcData>;
   skilas?: Partial<SkilasData>;
   aks?: Partial<AksData>;
+  konsultasi?: KunjunganKonsultasiDetail;
+  // Anak (Bayi, Balita, Apras)
+  anak?: Partial<KunjunganAnakDetail>;
+  asi_mpasi?: {
+    asi_eksklusif?: YaTidak;
+    mpasi?: YaTidak;
+  };
+  vitamin_a?:
+    | {
+        diberikan?: YaTidak;
+        jenis?: "Biru" | "Merah" | "";
+      }
+    | YaTidak;
+  obat_cacing?: YaTidak;
+  kpsp?:
+    | {
+        hasil?: "Sesuai" | "Meragukan" | "Menyimpang" | "Tidak Diperiksa" | "";
+      }
+    | string;
+  skrining_lain?: {
+    tbc_anak?: YaTidak;
+  };
 }
 
 export interface KunjunganPosyandu {
@@ -185,6 +292,13 @@ export interface KunjunganPosyandu {
   skor_aks?: number | string;
   tingkat_aks?: string;
   detail?: KunjunganDetail | string;
+  detail_json?: KunjunganDetail | string;
+  // Kolom laporan faktor risiko Dewasa/Lansia
+  aktivitas_fisik_kurang?: YaTidak | string;
+  buah_sayur_kurang?: YaTidak | string;
+  konsumsi_gula_tinggi?: YaTidak | string;
+  konsumsi_garam_tinggi?: YaTidak | string;
+  konsumsi_lemak_tinggi?: YaTidak | string;
   // Meja 5
   edukasi?: string | string[];
   topik_edukasi?: string | string[];
@@ -198,6 +312,27 @@ export interface KunjunganPosyandu {
   kesepakatan?: string;
   kesepakatan_lalu?: string;
   keterangan?: string;
+  // Klaster Anak (Bayi/Balita/Apras)
+  posisi_ukur?: "PB" | "TB" | string;
+  lingkar_kepala?: number | string;
+  bb_u_kategori?: string;
+  tb_u_kategori?: string;
+  bb_tb_kategori?: string;
+  naik_berat?: string;
+  selisih_bb_gram?: number | string;
+  asi_eksklusif?: YaTidak | string;
+  mpasi?: YaTidak | string;
+  vitamin_a?: YaTidak | string;
+  vitamin_a_jenis?: string;
+  obat_cacing?: YaTidak | string;
+  kpsp?: string;
+  kpsp_hasil?: string;
+  tbc_anak?: YaTidak | string;
+  // Metadata koreksi data
+  koreksi?: boolean;
+  diubah_pada?: string;
+  diubah_oleh?: string;
+  dikoreksi_oleh?: string;
   // Riwayat dari backend
   riwayat_sasaran?: KunjunganPosyandu[] | Record<string, unknown>;
   [key: string]: unknown;

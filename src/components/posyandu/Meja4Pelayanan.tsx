@@ -7,7 +7,11 @@ import {
   Loader2,
   Save,
 } from "lucide-react";
-import { riwayatSasaranApi, simpanKunjunganApi } from "../../posyanduApi";
+import {
+  fetchSavedKunjunganApi,
+  riwayatSasaranApi,
+  simpanKunjunganApi,
+} from "../../posyanduApi";
 import type {
   AksData,
   KunjunganPosyandu,
@@ -22,17 +26,20 @@ import type {
 import {
   AKS_ITEMS,
   clearDraft,
+  compactDetailPayload,
+  compareDetailSections,
+  extractLockedStatusLabel,
   extractRiwayatList,
   FAKTOR_RISIKO_OPTIONS,
-  formatStatusConflictMessage,
+  getDetailSectionKeys,
   getDraftKey,
+  getKunjunganDetail,
   getKunjunganTanggal,
   isExplicitRujukValue,
   isItemRujuk,
   isStatusConflictError,
   isYaValue,
   loadDraft,
-  parseKunjunganDetail,
   parseStringList,
   previewAsamUrat,
   previewGDS,
@@ -50,8 +57,11 @@ import { Meja3Ringkasan } from "./Meja3Ringkasan";
 import { Meja4RiwayatPanels } from "./Meja4RiwayatPanels";
 import {
   AccordionSection,
+  DetailJsonBadge,
   JenisBadge,
   KelompokBadge,
+  LockedQueueActions,
+  LockedQueueNotice,
   NormalGangguanToggle,
   YaTidakToggle,
 } from "./PosyanduFormControls";
@@ -64,6 +74,8 @@ interface Meja4PelayananProps {
   item: KunjunganPosyandu;
   sasaranMaster?: SasaranPosyandu | null;
   otherUserProcessingLabel?: string | null;
+  lockedStatusMessage?: string | null;
+  onKoreksiData?: (() => void) | null;
   onCancel: () => void;
   onSaved: (updated: KunjunganPosyandu) => void;
   onConflict?: () => void;
@@ -145,6 +157,8 @@ export function Meja4Pelayanan({
   item,
   sasaranMaster,
   otherUserProcessingLabel,
+  lockedStatusMessage,
+  onKoreksiData,
   onCancel,
   onSaved,
   onConflict,
@@ -252,27 +266,92 @@ export function Meja4Pelayanan({
           savedRujuk === "Ya" ? String(saved.alasan_rujuk_manual || "") : "",
       };
     }
-    const det = parseKunjunganDetail(item.detail);
-    const initialRujuk = isItemRujuk(item) ? "Ya" : "Tidak";
-    return {
-      gds: item.gds ? String(item.gds) : "",
-      kolesterol: item.kolesterol ? String(item.kolesterol) : "",
-      asam_urat: item.asam_urat ? String(item.asam_urat) : "",
-      kontrasepsi: toYaTidak(item.kontrasepsi),
-      jenis_kontrasepsi: String(item.jenis_kontrasepsi || ""),
-      faktor_risiko_pilihan: parseStringList(item.faktor_risiko).filter((f) =>
-        (FAKTOR_RISIKO_OPTIONS as readonly string[]).includes(f)
-      ),
-      faktor_risiko_teks:
-        typeof item.faktor_risiko === "string"
-          ? parseStringList(item.faktor_risiko)
-              .filter((f) => !(FAKTOR_RISIKO_OPTIONS as readonly string[]).includes(f))
+    const det = getKunjunganDetail(item);
+    const detLab = det.lab || {};
+    const detPtm = det.ptm || {};
+    const detIndera = det.mata_telinga || {};
+    const detKonsul = det.konsultasi || {};
+
+    // Restore kontrasepsi + jenis (termasuk kompatibilitas format lama "Ya (Suntik)")
+    const rawKontrStr = String(detPtm.kontrasepsi ?? item.kontrasepsi ?? "").trim();
+    const kontrMatch = /^ya\s*\(([^)]+)\)$/i.exec(rawKontrStr);
+    const restoredKontrasepsi: YaTidak = kontrMatch
+      ? "Ya"
+      : toYaTidak(rawKontrStr);
+    const restoredJenisKontrasepsi = String(
+      detPtm.jenis_kontrasepsi ||
+        item.jenis_kontrasepsi ||
+        (kontrMatch ? kontrMatch[1].trim() : "")
+    );
+
+    const hasSavedFaktorArray = Array.isArray(detPtm.faktor_risiko_pilihan);
+    const restoredFaktorPilihan = hasSavedFaktorArray
+      ? (detPtm.faktor_risiko_pilihan as string[])
+      : parseStringList(detPtm.faktor_risiko ?? item.faktor_risiko).filter((f) =>
+          (FAKTOR_RISIKO_OPTIONS as readonly string[]).includes(f)
+        );
+    const restoredFaktorTeks =
+      typeof detPtm.faktor_risiko_teks === "string"
+        ? detPtm.faktor_risiko_teks
+        : typeof (detPtm.faktor_risiko ?? item.faktor_risiko) === "string"
+          ? parseStringList(detPtm.faktor_risiko ?? item.faktor_risiko)
+              .filter(
+                (f) => !(FAKTOR_RISIKO_OPTIONS as readonly string[]).includes(f)
+              )
               .join(", ")
-          : "",
-      mata_kanan: (item.mata_kanan as NormalGangguan) || "",
-      mata_kiri: (item.mata_kiri as NormalGangguan) || "",
-      telinga_kanan: (item.telinga_kanan as NormalGangguan) || "",
-      telinga_kiri: (item.telinga_kiri as NormalGangguan) || "",
+          : "";
+
+    const initialRujuk =
+      isItemRujuk(item) || isExplicitRujukValue(detKonsul.rujuk_manual)
+        ? "Ya"
+        : "Tidak";
+    return {
+      gds:
+        item.gds !== undefined && item.gds !== null && item.gds !== ""
+          ? String(item.gds)
+          : detLab.gds !== undefined && detLab.gds !== null && detLab.gds !== ""
+            ? String(detLab.gds)
+            : "",
+      kolesterol:
+        item.kolesterol !== undefined &&
+        item.kolesterol !== null &&
+        item.kolesterol !== ""
+          ? String(item.kolesterol)
+          : detLab.kolesterol !== undefined &&
+              detLab.kolesterol !== null &&
+              detLab.kolesterol !== ""
+            ? String(detLab.kolesterol)
+            : "",
+      asam_urat:
+        item.asam_urat !== undefined &&
+        item.asam_urat !== null &&
+        item.asam_urat !== ""
+          ? String(item.asam_urat)
+          : detLab.asam_urat !== undefined &&
+              detLab.asam_urat !== null &&
+              detLab.asam_urat !== ""
+            ? String(detLab.asam_urat)
+            : "",
+      kontrasepsi: restoredKontrasepsi,
+      jenis_kontrasepsi: restoredJenisKontrasepsi,
+      faktor_risiko_pilihan: restoredFaktorPilihan,
+      faktor_risiko_teks: restoredFaktorTeks,
+      mata_kanan:
+        (detIndera.mata_kanan as NormalGangguan) ||
+        (item.mata_kanan as NormalGangguan) ||
+        "",
+      mata_kiri:
+        (detIndera.mata_kiri as NormalGangguan) ||
+        (item.mata_kiri as NormalGangguan) ||
+        "",
+      telinga_kanan:
+        (detIndera.telinga_kanan as NormalGangguan) ||
+        (item.telinga_kanan as NormalGangguan) ||
+        "",
+      telinga_kiri:
+        (detIndera.telinga_kiri as NormalGangguan) ||
+        (item.telinga_kiri as NormalGangguan) ||
+        "",
       puma: {
         rokok: (det.puma?.rokok as PumaData["rokok"]) || "",
         napas_pendek: toYaTidak(det.puma?.napas_pendek),
@@ -294,26 +373,51 @@ export function Meja4Pelayanan({
         ...EMPTY_AKS,
         ...(det.aks as Partial<AksData>),
       },
-      diagnosis_meja4: String(item.diagnosis_meja4 ?? ""),
-      keluhan: String(item.keluhan || ""),
-      penilaian: String(item.penilaian || ""),
-      hasil_konsultasi: String(item.hasil_konsultasi || ""),
+      diagnosis_meja4: String(
+        item.diagnosis_meja4 ?? detKonsul.diagnosis_meja4 ?? ""
+      ),
+      keluhan: String(item.keluhan || detKonsul.keluhan || ""),
+      penilaian: String(item.penilaian || detKonsul.penilaian || ""),
+      hasil_konsultasi: String(
+        item.hasil_konsultasi || detKonsul.hasil_konsultasi || ""
+      ),
       rujuk_manual: initialRujuk,
       alasan_rujuk_manual:
         initialRujuk === "Ya"
-          ? String(item.alasan_rujuk_manual || item.alasan_rujuk || "")
+          ? String(
+              item.alasan_rujuk_manual ||
+                item.alasan_rujuk ||
+                detKonsul.alasan_rujuk_manual ||
+                ""
+            )
           : "",
     };
   });
 
   const [saving, setSaving] = useState(false);
   const [hasConflict, setHasConflict] = useState(false);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [diagnosisError, setDiagnosisError] = useState<string | null>(null);
   const [konsultasiOpen, setKonsultasiOpen] = useState<boolean>(isLama);
+  const [saveDiag, setSaveDiag] = useState<{
+    sentKeys: string[];
+    serverKeys: string[] | null;
+    missingKeys: string[] | null;
+    readbackFailed: boolean;
+  } | null>(null);
   const savingRef = useRef(false);
+  const conflictNotifiedRef = useRef(false);
   const diagnosisInputRef = useRef<HTMLInputElement>(null);
   const pendingFocusDiagnosisRef = useRef(false);
+
+  const isLockedReadOnly =
+    !editMode && (hasConflict || Boolean(lockedStatusMessage));
+  const activeLockedMessage = isLockedReadOnly
+    ? lockedStatusMessage ||
+      conflictNotice ||
+      "Status pasien sudah berubah atau sudah diproses meja lain"
+    : null;
 
   useEffect(() => {
     if (isLama) setKonsultasiOpen(true);
@@ -332,8 +436,12 @@ export function Meja4Pelayanan({
 
   useEffect(() => {
     if (editMode) return;
+    if (isLockedReadOnly) {
+      clearDraft(draftKey);
+      return;
+    }
     saveDraft(draftKey, form);
-  }, [draftKey, editMode, form]);
+  }, [draftKey, editMode, isLockedReadOnly, form]);
 
   const gdsPrev = useMemo(() => previewGDS(form.gds), [form.gds]);
   const kolPrev = useMemo(() => previewKolesterol(form.kolesterol), [form.kolesterol]);
@@ -348,6 +456,133 @@ export function Meja4Pelayanan({
   const tbcPrev = useMemo(() => previewSkorTBC(form.tbc), [form.tbc]);
   const skilasPrev = useMemo(() => previewSkorSKILAS(form.skilas), [form.skilas]);
   const aksPrev = useMemo(() => previewSkorAKS(form.aks), [form.aks]);
+
+  const buildMeja4Detail = () => {
+    const existingDetail = getKunjunganDetail(item);
+    const faktorGabung = [
+      ...form.faktor_risiko_pilihan,
+      ...(form.faktor_risiko_teks.trim() ? [form.faktor_risiko_teks.trim()] : []),
+    ].join(", ");
+    const isRujukManual = form.rujuk_manual === "Ya";
+    const alasanFinal = isRujukManual ? form.alasan_rujuk_manual.trim() : "";
+
+    const hasFaktor = (opt: string) => form.faktor_risiko_pilihan.includes(opt);
+    const masterMerokok = toYaTidak(sasaranMaster?.merokok ?? item.merokok);
+    const masterGula = toYaTidak(sasaranMaster?.tinggi_gula);
+    const masterGaram = toYaTidak(sasaranMaster?.tinggi_garam);
+    const masterLemak = toYaTidak(sasaranMaster?.tinggi_lemak);
+
+    const merokokVal: YaTidak = !isLama
+      ? hasFaktor("Merokok / Paparan Asap") || masterMerokok === "Ya"
+        ? "Ya"
+        : "Tidak"
+      : masterMerokok;
+    const aktivitasFisikKurangVal: YaTidak = !isLama
+      ? hasFaktor("Kurang Aktivitas Fisik")
+        ? "Ya"
+        : "Tidak"
+      : toYaTidak(
+          item.aktivitas_fisik_kurang ??
+            existingDetail.ptm?.aktivitas_fisik_kurang
+        );
+    const buahSayurKurangVal: YaTidak = !isLama
+      ? hasFaktor("Kurang Sayur & Buah")
+        ? "Ya"
+        : "Tidak"
+      : toYaTidak(
+          item.buah_sayur_kurang ?? existingDetail.ptm?.buah_sayur_kurang
+        );
+    const konsumsiGulaTinggiVal: YaTidak = !isLama
+      ? hasFaktor("Tinggi Gula") || masterGula === "Ya"
+        ? "Ya"
+        : "Tidak"
+      : toYaTidak(
+          item.konsumsi_gula_tinggi ??
+            existingDetail.ptm?.konsumsi_gula_tinggi
+        ) || masterGula;
+    const konsumsiGaramTinggiVal: YaTidak = !isLama
+      ? hasFaktor("Tinggi Garam") || masterGaram === "Ya"
+        ? "Ya"
+        : "Tidak"
+      : toYaTidak(
+          item.konsumsi_garam_tinggi ??
+            existingDetail.ptm?.konsumsi_garam_tinggi
+        ) || masterGaram;
+    const konsumsiLemakTinggiVal: YaTidak = !isLama
+      ? hasFaktor("Tinggi Lemak") || masterLemak === "Ya"
+        ? "Ya"
+        : "Tidak"
+      : toYaTidak(
+          item.konsumsi_lemak_tinggi ??
+            existingDetail.ptm?.konsumsi_lemak_tinggi
+        ) || masterLemak;
+
+    const labPayload = {
+      gds: form.gds === "" ? "" : Number(form.gds),
+      kolesterol: form.kolesterol === "" ? "" : Number(form.kolesterol),
+      asam_urat: form.asam_urat === "" ? "" : Number(form.asam_urat),
+    };
+    const konsultasiPayload = {
+      keluhan: form.keluhan.trim(),
+      penilaian: form.penilaian.trim(),
+      hasil_konsultasi: form.hasil_konsultasi.trim(),
+      diagnosis_meja4: form.diagnosis_meja4.trim(),
+      rujuk_manual: (isRujukManual ? "Ya" : "Tidak") as YaTidak,
+      alasan_rujuk_manual: alasanFinal,
+    };
+
+    const nextDetail = compactDetailPayload({
+      lab: labPayload,
+      konsultasi: konsultasiPayload,
+      ...(!isLama
+        ? {
+            ptm: {
+              kontrasepsi: form.kontrasepsi,
+              jenis_kontrasepsi:
+                form.kontrasepsi === "Ya" ? form.jenis_kontrasepsi.trim() : "",
+              faktor_risiko_pilihan: form.faktor_risiko_pilihan,
+              faktor_risiko_teks: form.faktor_risiko_teks.trim(),
+              faktor_risiko: faktorGabung,
+              merokok: merokokVal,
+              aktivitas_fisik_kurang: aktivitasFisikKurangVal,
+              buah_sayur_kurang: buahSayurKurangVal,
+              konsumsi_gula_tinggi: konsumsiGulaTinggiVal,
+              konsumsi_garam_tinggi: konsumsiGaramTinggiVal,
+              konsumsi_lemak_tinggi: konsumsiLemakTinggiVal,
+            },
+            mata_telinga: {
+              mata_kanan: form.mata_kanan,
+              mata_kiri: form.mata_kiri,
+              telinga_kanan: form.telinga_kanan,
+              telinga_kiri: form.telinga_kiri,
+            },
+            puma: form.puma,
+            tbc: form.tbc,
+            ...(isLansia ? { skilas: form.skilas, aks: form.aks } : {}),
+          }
+        : {}),
+    });
+
+    return {
+      nextDetail,
+      faktorGabung,
+      isRujukManual,
+      alasanFinal,
+      labPayload,
+      merokokVal,
+      aktivitasFisikKurangVal,
+      buahSayurKurangVal,
+      konsumsiGulaTinggiVal,
+      konsumsiGaramTinggiVal,
+      konsumsiLemakTinggiVal,
+    };
+  };
+
+  const pendingDetailKeys = useMemo(
+    () => getDetailSectionKeys(buildMeja4Detail().nextDetail),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [form, isLama, isLansia, showPuma, item, sasaranMaster]
+  );
 
   const toggleFaktor = (label: string) => {
     setForm((prev) => ({
@@ -393,7 +628,7 @@ export function Meja4Pelayanan({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (savingRef.current || hasConflict) return;
+    if (savingRef.current || isLockedReadOnly) return;
     setErrorMsg(null);
     setDiagnosisError(null);
 
@@ -422,26 +657,40 @@ export function Meja4Pelayanan({
     savingRef.current = true;
     setSaving(true);
     try {
-      const faktorGabung = [
-        ...form.faktor_risiko_pilihan,
-        ...(form.faktor_risiko_teks.trim() ? [form.faktor_risiko_teks.trim()] : []),
-      ].join(", ");
+      const {
+        nextDetail,
+        faktorGabung,
+        isRujukManual,
+        alasanFinal,
+        labPayload,
+        merokokVal,
+        aktivitasFisikKurangVal,
+        buahSayurKurangVal,
+        konsumsiGulaTinggiVal,
+        konsumsiGaramTinggiVal,
+        konsumsiLemakTinggiVal,
+      } = buildMeja4Detail();
 
-      const isRujukManual = form.rujuk_manual === "Ya";
-      const alasanFinal = isRujukManual ? form.alasan_rujuk_manual.trim() : "";
-
+      const actorName = auth.nama || auth.username;
       const payload: Record<string, unknown> = {
         meja: 4,
-        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+        ...(editMode
+          ? {
+              koreksi: true,
+              ...(item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+              dikoreksi_oleh: actorName,
+              diubah_oleh: actorName,
+              status: "selesai",
+            }
+          : {}),
         id_sasaran: item.id_sasaran,
         tanggal: effectiveTanggal,
         posyandu,
         jenis_kunjungan: jenisKunjungan,
-        ...(editMode ? { status: "selesai" } : {}),
         // Laboratorium
-        gds: form.gds === "" ? "" : Number(form.gds),
-        kolesterol: form.kolesterol === "" ? "" : Number(form.kolesterol),
-        asam_urat: form.asam_urat === "" ? "" : Number(form.asam_urat),
+        gds: labPayload.gds,
+        kolesterol: labPayload.kolesterol,
+        asam_urat: labPayload.asam_urat,
         // Diagnosis & konsultasi & rujuk manual (eksplisit)
         diagnosis_meja4: form.diagnosis_meja4.trim(),
         keluhan: form.keluhan.trim(),
@@ -451,6 +700,16 @@ export function Meja4Pelayanan({
         alasan_rujuk: alasanFinal,
         rujuk_manual: isRujukManual ? "Ya" : "Tidak",
         alasan_rujuk_manual: alasanFinal,
+        // Kolom laporan faktor risiko Dewasa/Lansia
+        merokok: merokokVal,
+        aktivitas_fisik_kurang: aktivitasFisikKurangVal,
+        buah_sayur_kurang: buahSayurKurangVal,
+        konsumsi_gula_tinggi: konsumsiGulaTinggiVal,
+        konsumsi_garam_tinggi: konsumsiGaramTinggiVal,
+        konsumsi_lemak_tinggi: konsumsiLemakTinggiVal,
+        // Simpan seluruh jawaban kuesioner Meja 4 yang terisi (tanpa objek kosong & tanpa menimpa pengukuran Meja 2)
+        detail: nextDetail,
+        detail_json: JSON.stringify(nextDetail),
       };
 
       if (!isLama) {
@@ -463,11 +722,6 @@ export function Meja4Pelayanan({
         payload.mata_kiri = form.mata_kiri;
         payload.telinga_kanan = form.telinga_kanan;
         payload.telinga_kiri = form.telinga_kiri;
-        payload.detail = {
-          ...(showPuma ? { puma: form.puma } : {}),
-          tbc: form.tbc,
-          ...(isLansia ? { skilas: form.skilas, aks: form.aks } : {}),
-        };
       }
 
       const res = await simpanKunjunganApi(auth, payload);
@@ -475,53 +729,112 @@ export function Meja4Pelayanan({
         clearDraft(draftKey);
       }
 
+      let serverRow: KunjunganPosyandu | null = null;
+      let readbackFailed = false;
+      try {
+        serverRow = await fetchSavedKunjunganApi(auth, {
+          posyandu,
+          tanggal: effectiveTanggal,
+          id_sasaran: String(item.id_sasaran),
+          id_kunjungan: String(res?.id_kunjungan || item.id_kunjungan || ""),
+        });
+      } catch {
+        readbackFailed = true;
+      }
+
+      const sourceForDetail = serverRow ?? res;
+      const serverDetail = getKunjunganDetail(sourceForDetail);
+      const serverDetailJson =
+        typeof sourceForDetail?.detail_json === "string"
+          ? sourceForDetail.detail_json
+          : JSON.stringify(serverDetail);
+      const diag = compareDetailSections(nextDetail, serverDetail);
+      setSaveDiag({
+        sentKeys: diag.sentKeys,
+        serverKeys: diag.serverKeys,
+        missingKeys: diag.missingKeys,
+        readbackFailed,
+      });
+
       const updated: KunjunganPosyandu = {
         ...item,
         ...res,
-        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+        ...(serverRow || {}),
+        ...(editMode
+          ? {
+              ...(item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+              status: "selesai",
+              dikoreksi_oleh: String(serverRow?.dikoreksi_oleh || res?.dikoreksi_oleh || actorName),
+              diubah_oleh: String(serverRow?.diubah_oleh || res?.diubah_oleh || actorName),
+              diubah_pada: String(serverRow?.diubah_pada || res?.diubah_pada || new Date().toISOString()),
+            }
+          : {}),
         id_sasaran: item.id_sasaran,
         tanggal: effectiveTanggal,
         posyandu,
         jenis_kunjungan: jenisKunjungan,
-        ...(editMode ? { status: "selesai" } : {}),
-        gds: payload.gds as number | string,
-        kolesterol: payload.kolesterol as number | string,
-        asam_urat: payload.asam_urat as number | string,
-        diagnosis_meja4: payload.diagnosis_meja4 as string,
-        keluhan: payload.keluhan as string,
-        penilaian: payload.penilaian as string,
-        hasil_konsultasi: payload.hasil_konsultasi as string,
-        rujuk: isRujukManual,
-        alasan_rujuk: alasanFinal,
-        rujuk_manual: isRujukManual ? "Ya" : "Tidak",
-        alasan_rujuk_manual: alasanFinal,
+        gds: (serverRow?.gds ?? labPayload.gds) as number | string,
+        kolesterol: (serverRow?.kolesterol ?? labPayload.kolesterol) as number | string,
+        asam_urat: (serverRow?.asam_urat ?? labPayload.asam_urat) as number | string,
+        diagnosis_meja4: String(serverRow?.diagnosis_meja4 ?? payload.diagnosis_meja4),
+        keluhan: String(serverRow?.keluhan ?? payload.keluhan),
+        penilaian: String(serverRow?.penilaian ?? payload.penilaian),
+        hasil_konsultasi: String(serverRow?.hasil_konsultasi ?? payload.hasil_konsultasi),
+        rujuk: serverRow?.rujuk ?? isRujukManual,
+        alasan_rujuk: String(serverRow?.alasan_rujuk ?? alasanFinal),
+        rujuk_manual: (serverRow?.rujuk_manual ?? (isRujukManual ? "Ya" : "Tidak")) as YaTidak,
+        alasan_rujuk_manual: String(serverRow?.alasan_rujuk_manual ?? alasanFinal),
+        merokok: (serverRow?.merokok ?? merokokVal) as YaTidak,
+        aktivitas_fisik_kurang: (serverRow?.aktivitas_fisik_kurang ?? aktivitasFisikKurangVal) as YaTidak,
+        buah_sayur_kurang: (serverRow?.buah_sayur_kurang ?? buahSayurKurangVal) as YaTidak,
+        konsumsi_gula_tinggi: (serverRow?.konsumsi_gula_tinggi ?? konsumsiGulaTinggiVal) as YaTidak,
+        konsumsi_garam_tinggi: (serverRow?.konsumsi_garam_tinggi ?? konsumsiGaramTinggiVal) as YaTidak,
+        konsumsi_lemak_tinggi: (serverRow?.konsumsi_lemak_tinggi ?? konsumsiLemakTinggiVal) as YaTidak,
+        detail: serverDetail,
+        detail_json: serverDetailJson,
         ...(!isLama
           ? {
-              kontrasepsi: payload.kontrasepsi as string,
-              faktor_risiko: payload.faktor_risiko as string,
-              mata_kanan: payload.mata_kanan as NormalGangguan,
-              mata_kiri: payload.mata_kiri as NormalGangguan,
-              telinga_kanan: payload.telinga_kanan as NormalGangguan,
-              telinga_kiri: payload.telinga_kiri as NormalGangguan,
-              detail: payload.detail as KunjunganPosyandu["detail"],
+              kontrasepsi: String(serverRow?.kontrasepsi ?? payload.kontrasepsi),
+              faktor_risiko: String(serverRow?.faktor_risiko ?? payload.faktor_risiko),
+              mata_kanan: (serverRow?.mata_kanan ?? payload.mata_kanan) as NormalGangguan,
+              mata_kiri: (serverRow?.mata_kiri ?? payload.mata_kiri) as NormalGangguan,
+              telinga_kanan: (serverRow?.telinga_kanan ?? payload.telinga_kanan) as NormalGangguan,
+              telinga_kiri: (serverRow?.telinga_kiri ?? payload.telinga_kiri) as NormalGangguan,
             }
           : {}),
-        riwayat_sasaran: res?.riwayat_sasaran ?? riwayat,
+        riwayat_sasaran: serverRow?.riwayat_sasaran ?? res?.riwayat_sasaran ?? riwayat,
       };
 
       onSaved(updated);
-      onToast(
-        "success",
-        editMode
-          ? `Perubahan kunjungan ${item.nama || "sasaran"} tersimpan. Status tetap Selesai.`
-          : `Pelayanan Meja 4 ${item.nama || "sasaran"} tersimpan. Lanjut ke Meja 5.`
-      );
+      const sentStr = diag.sentKeys.join(", ") || "kosong";
+      const srvStr = diag.serverKeys.join(", ") || "kosong";
+      if (diag.hasMismatch) {
+        onToast(
+          "error",
+          `Tersimpan, tetapi bagian detail_json hilang di server: ${diag.missingKeys.join(", ")}. Terkirim: ${sentStr} · Server: ${srvStr}.`
+        );
+      } else {
+        onToast(
+          "success",
+          editMode
+            ? `Koreksi data ${item.nama || "sasaran"} tersimpan (Status tetap Selesai). detail_json server: ${srvStr}.`
+            : `Pelayanan Meja 4 ${item.nama || "sasaran"} tersimpan. Lanjut ke Meja 5. (detail_json server: ${srvStr})`
+        );
+      }
     } catch (err) {
       if (isStatusConflictError(err)) {
-        const conflictMsg = formatStatusConflictMessage(err);
+        clearDraft(draftKey);
+        const lockedLabel = extractLockedStatusLabel(err);
         setHasConflict(true);
-        setErrorMsg(conflictMsg);
-        onToast("error", conflictMsg);
+        setConflictNotice(lockedLabel);
+        setErrorMsg(null);
+        if (!conflictNotifiedRef.current) {
+          conflictNotifiedRef.current = true;
+          onToast(
+            "error",
+            `${lockedLabel}. Form diubah menjadi hanya-baca dan draft dihentikan.`
+          );
+        }
         onConflict?.();
       } else {
         const msg =
@@ -591,7 +904,13 @@ export function Meja4Pelayanan({
         loadingRiwayat={loadingRiwayat}
       />
 
-      {otherUserProcessingLabel ? (
+      {activeLockedMessage ? (
+        <LockedQueueNotice
+          message={activeLockedMessage}
+          onKoreksiData={onKoreksiData}
+          onCloseToQueue={onCancel}
+        />
+      ) : otherUserProcessingLabel ? (
         <div
           role="status"
           className="flex items-start gap-2 rounded-xl border border-[#F3D892] bg-[#FEF9EC] px-3.5 py-2.5 text-[13px] font-medium text-[#9A6200] sm:text-sm"
@@ -603,7 +922,7 @@ export function Meja4Pelayanan({
         </div>
       ) : null}
 
-      {errorMsg ? (
+      {errorMsg && !isLockedReadOnly ? (
         <div
           role="alert"
           className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-[13px] font-medium text-[#9E1C2B] sm:text-sm"
@@ -612,6 +931,11 @@ export function Meja4Pelayanan({
           <span className="break-words">{errorMsg}</span>
         </div>
       ) : null}
+
+      <fieldset
+        disabled={isLockedReadOnly}
+        className="min-w-0 space-y-[14px] border-0 p-0 disabled:opacity-75 sm:space-y-3"
+      >
 
       {/* Laboratorium (selalu di Meja 4; opsional untuk kunjungan Lama) */}
       <AccordionSection
@@ -1170,27 +1494,44 @@ export function Meja4Pelayanan({
         </div>
       </AccordionSection>
 
-      <button
-        type="submit"
-        disabled={saving || hasConflict}
-        className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
-      >
-        {saving ? (
-          <>
-            <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Menyimpan...</span>
-          </>
-        ) : (
-          <>
-            <Save className="h-4 w-4" />
-            <span>
-              {editMode
-                ? "Simpan Perubahan"
-                : "Simpan Meja 4 & Lanjut Meja 5"}
-            </span>
-          </>
-        )}
-      </button>
+      </fieldset>
+
+      {isLockedReadOnly ? (
+        <LockedQueueActions
+          onKoreksiData={onKoreksiData}
+          onCloseToQueue={onCancel}
+        />
+      ) : (
+        <div className="space-y-1.5">
+          <button
+            type="submit"
+            disabled={saving}
+            className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
+          >
+            {saving ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Menyimpan...</span>
+              </>
+            ) : (
+              <>
+                <Save className="h-4 w-4" />
+                <span>
+                  {editMode
+                    ? "Simpan Koreksi"
+                    : "Simpan Meja 4 & Lanjut Meja 5"}
+                </span>
+              </>
+            )}
+          </button>
+          <DetailJsonBadge
+            pendingKeys={saveDiag?.sentKeys ?? pendingDetailKeys}
+            serverVerifiedKeys={saveDiag?.serverKeys}
+            missingKeys={saveDiag?.missingKeys}
+            readbackFailed={saveDiag?.readbackFailed}
+          />
+        </div>
+      )}
     </form>
 
     <RiwayatPemeriksaanModal

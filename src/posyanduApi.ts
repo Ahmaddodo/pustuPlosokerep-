@@ -1,6 +1,7 @@
 import { POSYANDU_API_URL } from "./config";
 import type {
   AntrianHariIniData,
+  ImunisasiAnakRecord,
   KunjunganPosyandu,
   LaporanBulananPosyandu,
   PosyanduApiResponse,
@@ -9,6 +10,7 @@ import type {
   SasaranPosyandu,
   SasaranRiilRow,
 } from "./posyanduTypes";
+import { normalizeDateInput } from "./utils/format";
 
 async function callPosyanduApi<T>(
   action: string,
@@ -254,6 +256,59 @@ export async function listKunjunganApi(
   return [];
 }
 
+export async function fetchSavedKunjunganApi(
+  auth: PosyanduAuthSession,
+  params: {
+    posyandu: number;
+    tanggal: string;
+    id_sasaran: string;
+    id_kunjungan?: string;
+  }
+): Promise<KunjunganPosyandu | null> {
+  const targetIdKunjungan = String(params.id_kunjungan || "").trim();
+  const targetSasaran = String(params.id_sasaran || "").trim();
+  const targetTanggal = normalizeDateInput(params.tanggal);
+
+  const pickMatch = (rows: KunjunganPosyandu[]): KunjunganPosyandu | null => {
+    if (!rows.length) return null;
+    if (targetIdKunjungan) {
+      const byId = rows.find(
+        (r) => String(r?.id_kunjungan || "").trim() === targetIdKunjungan
+      );
+      if (byId) return byId;
+    }
+    const bySasaranTanggal = rows.filter((r) => {
+      const sid = String(r?.id_sasaran || "").trim();
+      const tgl = normalizeDateInput(r?.tanggal);
+      return sid === targetSasaran && (!targetTanggal || tgl === targetTanggal);
+    });
+    if (bySasaranTanggal.length > 0) {
+      return bySasaranTanggal[bySasaranTanggal.length - 1];
+    }
+    const bySasaran = rows.filter(
+      (r) => String(r?.id_sasaran || "").trim() === targetSasaran
+    );
+    return bySasaran.length > 0 ? bySasaran[bySasaran.length - 1] : null;
+  };
+
+  let rows = await listKunjunganApi(auth, {
+    id_sasaran: targetSasaran,
+    tanggal: targetTanggal,
+    posyandu: params.posyandu,
+  });
+  let match = pickMatch(rows);
+  if (match) return match;
+
+  rows = await listKunjunganApi(auth, {
+    tanggal: targetTanggal,
+    posyandu: params.posyandu,
+  });
+  match = pickMatch(rows);
+  if (match) return match;
+
+  return null;
+}
+
 function extractKunjunganArray(data: unknown): KunjunganPosyandu[] {
   if (Array.isArray(data)) return data as KunjunganPosyandu[];
   if (data && typeof data === "object") {
@@ -430,4 +485,62 @@ export function simpanSasaranRiilApi(
     }
   );
 }
+
+export async function listImunisasiAnakApi(
+  auth: PosyanduAuthSession,
+  params: { id_sasaran?: string; posyandu?: number } = {}
+): Promise<ImunisasiAnakRecord[]> {
+  const payload: Record<string, unknown> = {};
+  if (params.id_sasaran) payload.id_sasaran = params.id_sasaran;
+  if (params.posyandu && params.posyandu >= 1 && params.posyandu <= 4) {
+    payload.posyandu = params.posyandu;
+  }
+  const data = await callPosyanduApi<
+    ImunisasiAnakRecord[] | { items?: ImunisasiAnakRecord[]; list?: ImunisasiAnakRecord[] }
+  >("list_imunisasi_anak", auth.username, auth.password, payload);
+
+  const list = Array.isArray(data)
+    ? data
+    : data && Array.isArray(data.items)
+      ? data.items
+      : data && Array.isArray(data.list)
+        ? data.list
+        : [];
+
+  return list
+    .filter((r) => Boolean(r && r.id_sasaran && r.antigen))
+    .map((r) => ({
+      id_sasaran: String(r.id_sasaran).trim(),
+      antigen: String(r.antigen).trim(),
+      tanggal: String(r.tanggal || "").trim(),
+      tempat: String(r.tempat || "").trim(),
+      dicatat_oleh: String(r.dicatat_oleh || "").trim(),
+    }));
+}
+
+export function simpanImunisasiAnakApi(
+  auth: PosyanduAuthSession,
+  params: {
+    id_sasaran: string;
+    posyandu?: number;
+    entries: { antigen: string; tanggal: string; tempat?: string }[];
+  }
+): Promise<{
+  id_sasaran: string;
+  updated: number;
+  deleted: number;
+  records: ImunisasiAnakRecord[];
+}> {
+  return callPosyanduApi(
+    "simpan_imunisasi_anak",
+    auth.username,
+    auth.password,
+    {
+      id_sasaran: params.id_sasaran,
+      ...(params.posyandu ? { posyandu: params.posyandu } : {}),
+      entries: params.entries,
+    }
+  );
+}
+
 

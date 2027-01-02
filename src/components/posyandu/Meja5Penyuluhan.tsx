@@ -21,8 +21,8 @@ import {
   CARA_EDUKASI_OPTIONS,
   clearDraft,
   extractKesepakatanLalu,
+  extractLockedStatusLabel,
   extractRiwayatList,
-  formatStatusConflictMessage,
   getAlasanRujuk,
   getDraftKey,
   getKunjunganTanggal,
@@ -38,11 +38,23 @@ import {
   TOPIK_EDUKASI_OPTIONS,
   toYaTidak,
 } from "../../utils/posyandu";
+import { isKlasterAnak } from "../../utils/whoAnak";
 import {
   JenisBadge,
   KelompokBadge,
+  LockedQueueActions,
+  LockedQueueNotice,
   YaTidakToggle,
 } from "./PosyanduFormControls";
+
+const TOPIK_EDUKASI_ANAK = [
+  "ASI eksklusif (0–6 bulan)",
+  "MPASI bergizi seimbang (≥6 bulan)",
+  "Pemantauan pertumbuhan & gizi",
+  "Jadwal & manfaat imunisasi",
+  "Stimulasi perkembangan (KPSP)",
+  "Pencegahan diare & ISPA / PHBS",
+] as const;
 
 interface Meja5PenyuluhanProps {
   auth: PosyanduAuthSession;
@@ -50,6 +62,8 @@ interface Meja5PenyuluhanProps {
   tanggal: string;
   item: KunjunganPosyandu;
   otherUserProcessingLabel?: string | null;
+  lockedStatusMessage?: string | null;
+  onKoreksiData?: (() => void) | null;
   onCancel: () => void;
   onSaved: (updated: KunjunganPosyandu) => void;
   onConflict?: () => void;
@@ -76,6 +90,8 @@ export function Meja5Penyuluhan({
   tanggal,
   item,
   otherUserProcessingLabel,
+  lockedStatusMessage,
+  onKoreksiData,
   onCancel,
   onSaved,
   onConflict,
@@ -86,7 +102,15 @@ export function Meja5Penyuluhan({
     ? getKunjunganTanggal(item) || tanggal
     : tanggal;
   const draftKey = getDraftKey(posyandu, effectiveTanggal, 5, String(item.id_sasaran));
-  const suggested = useMemo(() => getSuggestedTopikEdukasi(item), [item]);
+  const isAnak = isKlasterAnak(item.kelompok);
+  const topikOptions = isAnak ? TOPIK_EDUKASI_ANAK : TOPIK_EDUKASI_OPTIONS;
+  const suggested = useMemo(
+    () =>
+      isAnak
+        ? ["Pemantauan pertumbuhan & gizi", "Jadwal & manfaat imunisasi"]
+        : getSuggestedTopikEdukasi(item),
+    [isAnak, item]
+  );
   const semuaSehat = useMemo(() => isSemuaHasilSehat(item), [item]);
   const rujuk = isItemRujuk(item);
   const alasanRujuk = getAlasanRujuk(item);
@@ -161,13 +185,27 @@ export function Meja5Penyuluhan({
 
   const [saving, setSaving] = useState(false);
   const [hasConflict, setHasConflict] = useState(false);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const savingRef = useRef(false);
+  const conflictNotifiedRef = useRef(false);
+
+  const isLockedReadOnly =
+    !editMode && (hasConflict || Boolean(lockedStatusMessage));
+  const activeLockedMessage = isLockedReadOnly
+    ? lockedStatusMessage ||
+      conflictNotice ||
+      "Status pasien sudah berubah atau sudah diproses meja lain"
+    : null;
 
   useEffect(() => {
     if (editMode) return;
+    if (isLockedReadOnly) {
+      clearDraft(draftKey);
+      return;
+    }
     saveDraft(draftKey, form);
-  }, [draftKey, editMode, form]);
+  }, [draftKey, editMode, isLockedReadOnly, form]);
 
   const toggleTopik = (topik: string) => {
     setForm((prev) => ({
@@ -180,21 +218,29 @@ export function Meja5Penyuluhan({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (savingRef.current || hasConflict) return;
+    if (savingRef.current || isLockedReadOnly) return;
     savingRef.current = true;
     setErrorMsg(null);
     setSaving(true);
 
     try {
       const edukasiText = form.topik_edukasi.join(", ");
+      const actorName = auth.nama || auth.username;
       const payload: Record<string, unknown> = {
         meja: 5,
-        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+        ...(editMode
+          ? {
+              koreksi: true,
+              ...(item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+              dikoreksi_oleh: actorName,
+              diubah_oleh: actorName,
+              status: "selesai",
+            }
+          : {}),
         id_sasaran: item.id_sasaran,
         tanggal: effectiveTanggal,
         posyandu,
         jenis_kunjungan: jenisKunjungan,
-        ...(editMode ? { status: "selesai" } : {}),
         edukasi: edukasiText,
         topik_edukasi: edukasiText,
         cara_edukasi: form.cara_edukasi,
@@ -218,7 +264,14 @@ export function Meja5Penyuluhan({
       const updated: KunjunganPosyandu = {
         ...item,
         ...res,
-        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+        ...(editMode
+          ? {
+              ...(item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+              dikoreksi_oleh: String(res?.dikoreksi_oleh || actorName),
+              diubah_oleh: String(res?.diubah_oleh || actorName),
+              diubah_pada: String(res?.diubah_pada || new Date().toISOString()),
+            }
+          : {}),
         id_sasaran: item.id_sasaran,
         tanggal: effectiveTanggal,
         posyandu,
@@ -246,15 +299,23 @@ export function Meja5Penyuluhan({
       onToast(
         "success",
         editMode
-          ? `Perubahan kunjungan ${item.nama || "sasaran"} tersimpan. Status tetap Selesai.`
+          ? `Koreksi data ${item.nama || "sasaran"} berhasil disimpan. Status tetap Selesai.`
           : `Pelayanan ${item.nama || "sasaran"} selesai.`
       );
     } catch (err) {
       if (isStatusConflictError(err)) {
-        const conflictMsg = formatStatusConflictMessage(err);
+        clearDraft(draftKey);
+        const lockedLabel = extractLockedStatusLabel(err);
         setHasConflict(true);
-        setErrorMsg(conflictMsg);
-        onToast("error", conflictMsg);
+        setConflictNotice(lockedLabel);
+        setErrorMsg(null);
+        if (!conflictNotifiedRef.current) {
+          conflictNotifiedRef.current = true;
+          onToast(
+            "error",
+            `${lockedLabel}. Form diubah menjadi hanya-baca dan draft dihentikan.`
+          );
+        }
         onConflict?.();
       } else {
         const msg =
@@ -293,34 +354,71 @@ export function Meja5Penyuluhan({
         </p>
 
         {/* Ringkasan singkat hasil & status rujuk dari Meja 4 (tanpa keputusan rujuk baru) */}
-        <div className="mt-3 grid grid-cols-2 gap-[10px] rounded-xl border border-[#E5DDD0] bg-[#FAF7F2] p-3 text-[13px] sm:grid-cols-4 sm:gap-2 sm:p-2.5 sm:text-xs">
-          <div>
-            <span className="text-[13px] text-[#546B66] sm:text-[10px]">BB / TB</span>
-            <p className="font-mono text-[15px] font-bold text-[#12332D] sm:text-xs">
-              {item.bb || "-"} / {item.tb || "-"}
-            </p>
+        {isAnak ? (
+          <div className="mt-3 grid grid-cols-2 gap-[10px] rounded-xl border border-[#E5DDD0] bg-[#FAF7F2] p-3 text-[13px] sm:grid-cols-4 sm:gap-2 sm:p-2.5 sm:text-xs">
+            <div>
+              <span className="text-[13px] text-[#546B66] sm:text-[10px]">
+                BB / {item.posisi_ukur === "PB" ? "PB" : "TB"}
+              </span>
+              <p className="font-mono text-[15px] font-bold text-[#12332D] sm:text-xs">
+                {item.bb || "-"} kg / {item.tb || "-"} cm
+              </p>
+            </div>
+            <div>
+              <span className="text-[13px] text-[#546B66] sm:text-[10px]">BB/U</span>
+              <p className="text-[14px] font-bold text-[#12332D] sm:text-xs">
+                {String(item.bb_u_kategori || "-")}
+              </p>
+            </div>
+            <div>
+              <span className="text-[13px] text-[#546B66] sm:text-[10px]">
+                {item.posisi_ukur === "PB" ? "PB/U" : "TB/U"}
+              </span>
+              <p className="text-[14px] font-bold text-[#12332D] sm:text-xs">
+                {String(item.tb_u_kategori || "-")}
+              </p>
+            </div>
+            <div>
+              <span className="text-[13px] text-[#546B66] sm:text-[10px]">Status Rujuk</span>
+              <p
+                className={`text-[15px] font-bold sm:text-xs ${
+                  rujuk ? "text-[#B4233D]" : "text-[#0D6B5F]"
+                }`}
+              >
+                {rujuk ? "Dirujuk (Meja 4)" : "Tidak Dirujuk"}
+              </p>
+            </div>
           </div>
-          <div>
-            <span className="text-[13px] text-[#546B66] sm:text-[10px]">TD</span>
-            <p className="font-mono text-[15px] font-bold text-[#12332D] sm:text-xs">
-              {item.sistol || "-"}/{item.diastol || "-"}
-            </p>
+        ) : (
+          <div className="mt-3 grid grid-cols-2 gap-[10px] rounded-xl border border-[#E5DDD0] bg-[#FAF7F2] p-3 text-[13px] sm:grid-cols-4 sm:gap-2 sm:p-2.5 sm:text-xs">
+            <div>
+              <span className="text-[13px] text-[#546B66] sm:text-[10px]">BB / TB</span>
+              <p className="font-mono text-[15px] font-bold text-[#12332D] sm:text-xs">
+                {item.bb || "-"} / {item.tb || "-"}
+              </p>
+            </div>
+            <div>
+              <span className="text-[13px] text-[#546B66] sm:text-[10px]">TD</span>
+              <p className="font-mono text-[15px] font-bold text-[#12332D] sm:text-xs">
+                {item.sistol || "-"}/{item.diastol || "-"}
+              </p>
+            </div>
+            <div>
+              <span className="text-[13px] text-[#546B66] sm:text-[10px]">GDS</span>
+              <p className="font-mono text-[15px] font-bold text-[#12332D] sm:text-xs">{item.gds || "-"}</p>
+            </div>
+            <div>
+              <span className="text-[13px] text-[#546B66] sm:text-[10px]">Status Rujuk</span>
+              <p
+                className={`text-[15px] font-bold sm:text-xs ${
+                  rujuk ? "text-[#B4233D]" : "text-[#0D6B5F]"
+                }`}
+              >
+                {rujuk ? "Dirujuk (Meja 4)" : "Tidak Dirujuk"}
+              </p>
+            </div>
           </div>
-          <div>
-            <span className="text-[13px] text-[#546B66] sm:text-[10px]">GDS</span>
-            <p className="font-mono text-[15px] font-bold text-[#12332D] sm:text-xs">{item.gds || "-"}</p>
-          </div>
-          <div>
-            <span className="text-[13px] text-[#546B66] sm:text-[10px]">Status Rujuk</span>
-            <p
-              className={`text-[15px] font-bold sm:text-xs ${
-                rujuk ? "text-[#B4233D]" : "text-[#0D6B5F]"
-              }`}
-            >
-              {rujuk ? "Dirujuk (Meja 4)" : "Tidak Dirujuk"}
-            </p>
-          </div>
-        </div>
+        )}
 
         {rujuk ? (
           <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3 py-2.5 text-[13px] text-[#9E1C2B] sm:py-2 sm:text-xs">
@@ -335,7 +433,13 @@ export function Meja5Penyuluhan({
         ) : null}
       </div>
 
-      {otherUserProcessingLabel ? (
+      {activeLockedMessage ? (
+        <LockedQueueNotice
+          message={activeLockedMessage}
+          onKoreksiData={onKoreksiData}
+          onCloseToQueue={onCancel}
+        />
+      ) : otherUserProcessingLabel ? (
         <div
           role="status"
           className="flex items-start gap-2 rounded-xl border border-[#F3D892] bg-[#FEF9EC] px-3.5 py-2.5 text-[13px] font-medium text-[#9A6200] sm:text-sm"
@@ -347,7 +451,7 @@ export function Meja5Penyuluhan({
         </div>
       ) : null}
 
-      {errorMsg ? (
+      {errorMsg && !isLockedReadOnly ? (
         <div
           role="alert"
           className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-[13px] font-medium text-[#9E1C2B] sm:text-sm"
@@ -356,6 +460,11 @@ export function Meja5Penyuluhan({
           <span className="break-words">{errorMsg}</span>
         </div>
       ) : null}
+
+      <fieldset
+        disabled={isLockedReadOnly}
+        className="min-w-0 space-y-[14px] border-0 p-0 disabled:opacity-75 sm:space-y-3"
+      >
 
       {/* Evaluasi Kesepakatan Bulan Lalu */}
       {kesepakatanLalu ? (
@@ -407,7 +516,7 @@ export function Meja5Penyuluhan({
             </span>
           </div>
           <div className="mt-2.5 grid grid-cols-1 gap-[10px] sm:mt-2 sm:grid-cols-2 sm:gap-1.5">
-            {TOPIK_EDUKASI_OPTIONS.map((topik) => {
+            {topikOptions.map((topik) => {
               const checked = form.topik_edukasi.includes(topik);
               const isRecommended = suggested.includes(topik);
               return (
@@ -572,27 +681,36 @@ export function Meja5Penyuluhan({
         </div>
       </div>
 
-      <button
-        type="submit"
-        disabled={saving || hasConflict}
-        className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
-      >
-        {saving ? (
-          <>
-            <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Menyimpan...</span>
-          </>
-        ) : (
-          <>
-            {editMode ? (
-              <Save className="h-4 w-4" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4" />
-            )}
-            <span>{editMode ? "Simpan Perubahan" : "Selesai Pelayanan"}</span>
-          </>
-        )}
-      </button>
+      </fieldset>
+
+      {isLockedReadOnly ? (
+        <LockedQueueActions
+          onKoreksiData={onKoreksiData}
+          onCloseToQueue={onCancel}
+        />
+      ) : (
+        <button
+          type="submit"
+          disabled={saving}
+          className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
+        >
+          {saving ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Menyimpan...</span>
+            </>
+          ) : (
+            <>
+              {editMode ? (
+                <Save className="h-4 w-4" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4" />
+              )}
+              <span>{editMode ? "Simpan Koreksi" : "Selesai Pelayanan"}</span>
+            </>
+          )}
+        </button>
+      )}
     </form>
   );
 }

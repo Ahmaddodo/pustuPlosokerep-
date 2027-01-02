@@ -20,6 +20,7 @@ import {
   previewKolesterol,
   previewTD,
 } from "../../utils/posyandu";
+import { isKlasterAnak } from "../../utils/whoAnak";
 import { JenisBadge, KelompokBadge } from "./PosyanduFormControls";
 
 interface Meja4RiwayatPanelsProps {
@@ -277,15 +278,81 @@ function buildRowMetrics(
   const jk = String(r.jenis_kelamin || fallbackJK || "");
   const kelompok = String(r.kelompok || r.kluster || "").trim().toLowerCase();
 
+  const isAnak = isKlasterAnak(kelompok);
+  const posisi = String(r.posisi_ukur || "").trim().toUpperCase();
+  const detailObj =
+    r.detail && typeof r.detail === "object"
+      ? (r.detail as { anak?: Record<string, unknown> })
+      : null;
+  const anakDetail = detailObj?.anak || null;
+
   if (isFilledMetric(r.bb)) {
     metrics.push({ label: "BB", value: `${r.bb} kg`, isAbnormal: false });
   }
   if (isFilledMetric(r.tb)) {
-    metrics.push({ label: "TB", value: `${r.tb} cm`, isAbnormal: false });
+    metrics.push({
+      label: isAnak && posisi === "PB" ? "PB" : "TB",
+      value: `${r.tb} cm`,
+      isAbnormal: false,
+    });
   }
 
-  const imtCalc = previewIMT(r.bb, r.tb);
-  const rawImt = isFilledMetric(r.imt) ? String(r.imt) : imtCalc.value !== null ? String(imtCalc.value) : "";
+  if (isAnak) {
+    const lkVal = r.lingkar_kepala ?? anakDetail?.lingkar_kepala;
+    if (isFilledMetric(lkVal)) {
+      metrics.push({ label: "LK", value: `${lkVal} cm`, isAbnormal: false });
+    }
+    const bbu = String(r.bb_u_kategori ?? anakDetail?.bb_u_kategori ?? "").trim();
+    if (bbu && bbu !== "-") {
+      metrics.push({
+        label: "BB/U",
+        value: bbu,
+        isAbnormal: /kurang|lebih/i.test(bbu),
+      });
+    }
+    const tbu = String(r.tb_u_kategori ?? anakDetail?.tb_u_kategori ?? "").trim();
+    if (tbu && tbu !== "-") {
+      metrics.push({
+        label: posisi === "PB" ? "PB/U" : "TB/U",
+        value: tbu,
+        isAbnormal: /pendek|tinggi/i.test(tbu),
+      });
+    }
+    const bbtb = String(r.bb_tb_kategori ?? anakDetail?.bb_tb_kategori ?? "").trim();
+    if (bbtb && bbtb !== "-") {
+      metrics.push({
+        label: posisi === "PB" ? "BB/PB" : "BB/TB",
+        value: bbtb,
+        isAbnormal: /buruk|kurang|lebih|obes/i.test(bbtb),
+      });
+    }
+    const kpsp = String(r.kpsp ?? anakDetail?.kpsp ?? "").trim();
+    if (kpsp && kpsp !== "-" && kpsp !== "Tidak Diperiksa") {
+      metrics.push({
+        label: "KPSP",
+        value: kpsp,
+        isAbnormal: /meragukan|menyimpang/i.test(kpsp),
+      });
+    }
+    const vitA = String(r.vitamin_a ?? anakDetail?.vitamin_a ?? "").trim();
+    if (vitA.toLowerCase() === "ya") {
+      const vitJenis = String(r.vitamin_a_jenis ?? anakDetail?.vitamin_a_jenis ?? "").trim();
+      metrics.push({
+        label: "Vit A",
+        value: vitJenis ? `Ya (${vitJenis})` : "Ya",
+        isAbnormal: false,
+      });
+    }
+  }
+
+  const imtCalc = isAnak ? { value: null, kategori: "", isTinggi: false } : previewIMT(r.bb, r.tb);
+  const rawImt = isAnak
+    ? ""
+    : isFilledMetric(r.imt)
+      ? String(r.imt)
+      : imtCalc.value !== null
+        ? String(imtCalc.value)
+        : "";
   if (rawImt) {
     const kat = String(r.kategori_imt || (imtCalc.value !== null ? imtCalc.kategori : "")).trim();
     const katLower = kat.toLowerCase();
@@ -372,7 +439,11 @@ function buildRowMetrics(
 function KlusterTag({ value }: { value: string }) {
   const cleaned = value.trim();
   if (!cleaned) return null;
-  if (cleaned === "Dewasa" || cleaned === "Lansia") {
+  if (
+    cleaned === "Dewasa" ||
+    cleaned === "Lansia" ||
+    isKlasterAnak(cleaned)
+  ) {
     return <KelompokBadge kelompok={cleaned} />;
   }
   return (

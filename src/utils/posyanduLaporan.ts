@@ -29,6 +29,7 @@ import {
   SKILAS_ITEMS,
   toYaTidak,
 } from "./posyandu";
+import { getKlasterFromDates } from "./whoAnak";
 
 export type ImtBucket5 =
   | "sangat_kurus"
@@ -512,7 +513,11 @@ export interface RekapitulasiPosyanduResult {
 function resolveKlusterAndJK(
   k: KunjunganPosyandu,
   master: SasaranPosyandu | undefined
-): { kluster: "Dewasa" | "Lansia"; jk: "L" | "P" | ""; umur: number | null } {
+): {
+  kluster: "Bayi" | "Balita" | "Apras" | "Dewasa" | "Lansia" | "";
+  jk: "L" | "P" | "";
+  umur: number | null;
+} {
   const tglRef = normalizeDateInput(k.tanggal) || undefined;
   const dob = master?.tanggal_lahir || k.tanggal_lahir;
   let umur = hitungUmur(dob, tglRef);
@@ -525,16 +530,32 @@ function resolveKlusterAndJK(
     if (Number.isFinite(u) && u >= 0) umur = Math.floor(u);
   }
 
-  let kluster: "Dewasa" | "Lansia" | "" = getKelompokUsia(umur);
-  if (!kluster) {
-    const rawKel = String(k.kelompok || master?.kelompok || "").trim().toLowerCase();
-    if (rawKel.includes("lansia")) kluster = "Lansia";
-    else if (rawKel.includes("dewasa")) kluster = "Dewasa";
+  // Hitung ulang klaster dari tanggal lahir terhadap tanggal kunjungan agar data lama
+  // yang terlanjur tersimpan sebagai "Dewasa" tetap terbaca di klaster yang benar.
+  const klasterFromDob = getKlasterFromDates(dob, tglRef);
+  let kluster: "Bayi" | "Balita" | "Apras" | "Dewasa" | "Lansia" | "" =
+    klasterFromDob;
+  if (!kluster && dob) {
+    // Tanggal lahir valid tetapi usia 6-17 tahun (bukan Bayi/Balita/Apras/Dewasa/Lansia)
+    kluster = "";
+  } else if (!kluster) {
+    kluster = getKelompokUsia(umur);
+    if (!kluster) {
+      const rawKel = String(k.kelompok || master?.kelompok || "")
+        .trim()
+        .toLowerCase();
+      if (rawKel === "bayi") kluster = "Bayi";
+      else if (rawKel === "balita") kluster = "Balita";
+      else if (rawKel === "apras" || rawKel.includes("prasekolah"))
+        kluster = "Apras";
+      else if (rawKel.includes("lansia")) kluster = "Lansia";
+      else if (rawKel.includes("dewasa")) kluster = "Dewasa";
+    }
   }
 
   const jk = normalizeJenisKelamin(k.jenis_kelamin || master?.jenis_kelamin);
   return {
-    kluster: kluster || "Dewasa",
+    kluster,
     jk,
     umur,
   };
@@ -586,13 +607,21 @@ export function computeRekapitulasiBulanan(params: {
   const lansiaP = createEmptyRekapCounts();
   const daftarRujuk: DaftarRujukItem[] = [];
 
+  let jumlahKunjunganDihitung = 0;
+
   for (const k of monthlyVisits) {
     const idSasaran = String(k.id_sasaran || "").trim();
     const master = idSasaran ? sasaranById.get(idSasaran) : undefined;
     const { kluster, jk, umur } = resolveKlusterAndJK(k, master);
 
-    // Default baris perempuan jika JK benar-benar tidak tercatat? Lebih aman tetap masuk subtotal.
-    // Pilih bucket berdasarkan kluster & JK (jika JK kosong, default ke Dewasa/Lansia P? Tidak, pakai L/P terpisah dan hanya jatuh ke P bila kosong agar total tetap konsisten).
+    // Rekap Kemenkes di tab ini khusus klaster Dewasa & Lansia.
+    // Kunjungan Bayi/Balita/Apras atau usia di luar 18+ tidak boleh masuk ke bucket Dewasa.
+    if (kluster !== "Dewasa" && kluster !== "Lansia") {
+      continue;
+    }
+    jumlahKunjunganDihitung += 1;
+
+    // Pilih bucket berdasarkan kluster & JK.
     const bucket =
       kluster === "Lansia"
         ? jk === "L"
@@ -710,7 +739,7 @@ export function computeRekapitulasiBulanan(params: {
 
   let source: "kunjungan" | "backend_only" | "empty" = "empty";
   let finalDaftarRujuk = daftarRujuk;
-  if (monthlyVisits.length > 0) {
+  if (jumlahKunjunganDihitung > 0) {
     source = "kunjungan";
     if (finalDaftarRujuk.length === 0 && backendLaporan) {
       const fromBackend = extractDaftarRujuk(backendLaporan);
@@ -718,7 +747,7 @@ export function computeRekapitulasiBulanan(params: {
         finalDaftarRujuk = fromBackend;
       }
     }
-  } else if (backendHasTotals) {
+  } else if (backendHasTotals && monthlyVisits.length === 0) {
     source = "backend_only";
     finalDaftarRujuk = extractDaftarRujuk(backendLaporan);
   }
@@ -736,7 +765,7 @@ export function computeRekapitulasiBulanan(params: {
     total,
     daftarRujuk: finalDaftarRujuk,
     source,
-    jumlahKunjunganDihitung: monthlyVisits.length,
+    jumlahKunjunganDihitung,
     backendRingkasan: backendLaporan,
   };
 }

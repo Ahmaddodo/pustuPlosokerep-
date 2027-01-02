@@ -29,6 +29,7 @@ import {
   ANTRIAN_POLL_INTERVAL_MS,
   buildActiveLockKey,
   clearLocalActivePatientLock,
+  clearPatientDrafts,
   filterSelesaiByTanggal,
   getActiveLocksStorageKey,
   getAlasanRujuk,
@@ -45,9 +46,17 @@ import {
   setLocalActivePatientLock,
   type ActivePatientLock,
 } from "../../utils/posyandu";
+import {
+  formatUmurLabel,
+  getKlasterFromDates,
+  isKlasterAnak,
+  type KlasterUsia,
+} from "../../utils/whoAnak";
 import { Meja1Pendaftaran } from "./Meja1Pendaftaran";
+import { Meja2Anak } from "./Meja2Anak";
 import { Meja2Pengukuran } from "./Meja2Pengukuran";
 import { Meja3Ringkasan } from "./Meja3Ringkasan";
+import { Meja4Anak } from "./Meja4Anak";
 import { Meja4Pelayanan } from "./Meja4Pelayanan";
 import { Meja5Penyuluhan } from "./Meja5Penyuluhan";
 import { PosyanduLaporanView } from "./PosyanduLaporanView";
@@ -89,6 +98,44 @@ function isIdLikeString(value: string, idSasaran: string): boolean {
   if (!trimmed) return true;
   if (idSasaran && trimmed.toLowerCase() === idSasaran.toLowerCase()) return true;
   return /^S-[a-f0-9]{6,}$/i.test(trimmed);
+}
+
+function enrichQueueItem(
+  item: KunjunganPosyandu,
+  sasaranById: Map<string, SasaranPosyandu>,
+  tanggalPelayanan: string
+): KunjunganPosyandu {
+  const idSasaran = String(item.id_sasaran || "").trim();
+  const master = idSasaran ? sasaranById.get(idSasaran) : undefined;
+  const rawBirth =
+    master?.tanggal_lahir ||
+    (typeof master?.tgl_lahir === "string" ? master.tgl_lahir : "") ||
+    item.tanggal_lahir ||
+    (typeof item.tgl_lahir === "string" ? item.tgl_lahir : "");
+  const birthStr = String(rawBirth || "").trim();
+  const refDate = String(
+    getKunjunganTanggal(item) || tanggalPelayanan || ""
+  ).trim();
+  const klaster =
+    getKlasterFromDates(birthStr, refDate, item.kelompok || master?.kelompok) ||
+    getKelompokUsia(birthStr ? hitungUmur(birthStr, refDate) : null) ||
+    String(item.kelompok || master?.kelompok || "").trim();
+  const masterNama = String(master?.nama ?? "").trim();
+  const itemNama = String(item.nama ?? "").trim();
+  const resolvedNama =
+    masterNama && !isIdLikeString(masterNama, idSasaran)
+      ? masterNama
+      : itemNama && !isIdLikeString(itemNama, idSasaran)
+        ? itemNama
+        : item.nama;
+  const umurFromDob = birthStr ? hitungUmur(birthStr, refDate) : null;
+  return {
+    ...item,
+    ...(resolvedNama ? { nama: resolvedNama } : {}),
+    ...(birthStr ? { tanggal_lahir: birthStr } : {}),
+    ...(umurFromDob !== null ? { umur: umurFromDob } : {}),
+    kelompok: klaster,
+  };
 }
 
 export function resolveSelesaiCardData(
@@ -138,11 +185,18 @@ export function resolveSelesaiCardData(
         : null;
 
   const kelompok =
+    getKlasterFromDates(birthStr, refDate, item.kelompok || master?.kelompok) ||
     getKelompokUsia(umur) ||
     String(item.kelompok || master?.kelompok || "").trim();
 
+  const isAnak = isKlasterAnak(kelompok);
   const parts: string[] = [];
-  if (umur !== null) parts.push(`${umur} tahun`);
+  if (isAnak) {
+    const label = formatUmurLabel(birthStr, refDate, umur);
+    if (label && label !== "-") parts.push(label);
+  } else if (umur !== null) {
+    parts.push(`${umur} tahun`);
+  }
   if (kelompok) parts.push(kelompok);
   const umurKlusterText = parts.join(" · ");
 
@@ -172,7 +226,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
   const [tanggal, setTanggal] = useState<string>(todayISO);
   const [activeTab, setActiveTab] = useState<MejaAktif>(1);
   const [showLaporan, setShowLaporan] = useState(false);
-  const [filterKelompok, setFilterKelompok] = useState<"semua" | "Dewasa" | "Lansia">("semua");
+  const [filterKelompok, setFilterKelompok] = useState<"semua" | KlasterUsia>("semua");
 
   const [sasaranList, setSasaranList] = useState<SasaranPosyandu[]>([]);
   const [loadingSasaran, setLoadingSasaran] = useState(false);
@@ -205,11 +259,6 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
         .filter(Boolean),
     [auth.username, auth.nama]
   );
-
-  const isAnyFormOpen =
-    editingSelesaiItem !== null ||
-    (activeTab === 1 && isMeja1FormOpen) ||
-    (activeTab !== 1 && selectedItem !== null);
 
   const loadSasaran = useCallback(async () => {
     setLoadingSasaran(true);
@@ -286,9 +335,9 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     void loadAntrian({ silent: false });
   }, [loadAntrian]);
 
-  // Muat ulang otomatis antrian tiap 20 detik, berhenti saat form pasien sedang dibuka/diisi
+  // Muat ulang otomatis antrian tiap 20 detik agar angka antrian & status form terbuka tetap sinkron antar-tab/perangkat
+  // (Pembaruan bersifat silent dan tidak menimpa isian form yang sedang aktif.)
   useEffect(() => {
-    if (isAnyFormOpen) return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
       if (antrianInFlightRef.current) return;
@@ -297,7 +346,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     return () => {
       window.clearInterval(timer);
     };
-  }, [isAnyFormOpen, loadAntrian]);
+  }, [loadAntrian]);
 
   // Sinkronisasi tanda pasien sedang dibuka antar-tab pada browser yang sama
   useEffect(() => {
@@ -435,6 +484,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     const id = String(updated.id_sasaran);
     setAntrian((prev) => ({
       ...prev,
+      meja2: removeBySasaran(prev.meja2, id),
       meja4: removeBySasaran(prev.meja4, id),
       meja5: upsertBySasaran(prev.meja5, updated),
     }));
@@ -444,8 +494,11 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
 
   const handleMeja5Saved = (updated: KunjunganPosyandu) => {
     const id = String(updated.id_sasaran);
+    clearPatientDrafts(posyandu, tanggal, id);
     setAntrian((prev) => ({
       ...prev,
+      meja2: removeBySasaran(prev.meja2, id),
+      meja4: removeBySasaran(prev.meja4, id),
       meja5: removeBySasaran(prev.meja5, id),
       selesai: upsertBySasaran(prev.selesai, updated),
     }));
@@ -453,7 +506,38 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     void loadAntrian({ silent: true });
   };
 
+  const handleCloseSelectedToQueue = useCallback(() => {
+    setSelectedItem(null);
+    void loadAntrian({ silent: true });
+  }, [loadAntrian]);
+
+  const canKoreksiItem = useCallback(
+    (item: KunjunganPosyandu): boolean => {
+      const targetDate = normalizeDateInput(tanggal);
+      const itemDate = getKunjunganTanggal(item);
+      if (!targetDate || !itemDate || itemDate !== targetDate) return false;
+      const itemPosRaw = item.posyandu;
+      if (itemPosRaw !== undefined && itemPosRaw !== null && itemPosRaw !== "") {
+        const itemPos = Number(itemPosRaw);
+        if (Number.isFinite(itemPos) && itemPos > 0) {
+          if (itemPos !== posyandu) return false;
+          if (isKaderLocked && itemPos !== posyanduNum) return false;
+        }
+      }
+      if (isKaderLocked && posyandu !== posyanduNum) return false;
+      return true;
+    },
+    [tanggal, posyandu, isKaderLocked, posyanduNum]
+  );
+
   const handleOpenEditSelesai = (item: KunjunganPosyandu) => {
+    if (!canKoreksiItem(item)) {
+      onToast(
+        "error",
+        "Koreksi hanya tersedia untuk kunjungan pada tanggal pelayanan yang sedang dibuka dan posyandu sesuai hak akses Anda."
+      );
+      return;
+    }
     setViewSelesaiItem(null);
     setSelectedItem(null);
     setEditingSelesaiMeja(2);
@@ -475,9 +559,34 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
         .toLowerCase() === "lama"
         ? "Lama"
         : "Baru";
+    const lockedFields: Partial<KunjunganPosyandu> = {};
+    const preservedKeys = [
+      "meja_terakhir",
+      "dibuat_pada",
+      "dibuat_oleh",
+      "meja1_pada",
+      "meja1_oleh",
+      "meja2_pada",
+      "meja2_oleh",
+      "meja4_pada",
+      "meja4_oleh",
+      "meja5_pada",
+      "meja5_oleh",
+      "waktu_selesai",
+      "selesai_pada",
+      "selesai_oleh",
+    ] as const;
+    if (original) {
+      for (const k of preservedKeys) {
+        if (original[k] !== undefined && original[k] !== null && original[k] !== "") {
+          lockedFields[k] = original[k];
+        }
+      }
+    }
     const merged: KunjunganPosyandu = {
       ...original,
       ...updated,
+      ...lockedFields,
       ...(lockedIdKunjungan ? { id_kunjungan: lockedIdKunjungan } : {}),
       id_sasaran: original?.id_sasaran ?? updated.id_sasaran,
       tanggal: lockedTanggal,
@@ -500,10 +609,15 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
           : [merged, ...prev.selesai];
       return {
         ...prev,
+        meja2: removeBySasaran(prev.meja2, targetSasaranId),
+        meja4: removeBySasaran(prev.meja4, targetSasaranId),
+        meja5: removeBySasaran(prev.meja5, targetSasaranId),
         selesai: nextSelesai,
       };
     });
+    clearPatientDrafts(posyandu, lockedTanggal, String(merged.id_sasaran || ""));
     setEditingSelesaiItem(null);
+    setShowSelesaiList(true);
     void loadAntrian({ silent: true });
   };
 
@@ -535,6 +649,83 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     return resolveSelesaiCardData(viewSelesaiItem, sasaranById, tanggal);
   }, [viewSelesaiItem, sasaranById, tanggal]);
 
+  const { meja2QueueList, meja4QueueList, meja5QueueList } = useMemo(() => {
+    const targetDate = normalizeDateInput(tanggal);
+    const buildKeys = (r: KunjunganPosyandu): string[] => {
+      const keys: string[] = [];
+      const idk = String(r.id_kunjungan || "").trim();
+      const ids = String(r.id_sasaran || "").trim();
+      if (idk) keys.push(`k:${idk}`);
+      if (ids) keys.push(`s:${ids}`);
+      return keys;
+    };
+    const isOnTargetDate = (item: KunjunganPosyandu) => {
+      if (!targetDate) return true;
+      const itemDate = getKunjunganTanggal(item);
+      return !itemDate || itemDate === targetDate;
+    };
+    const isSelesaiStatus = (item: KunjunganPosyandu) =>
+      String(item.status || "").trim().toLowerCase() === "selesai";
+
+    const selesaiKeys = new Set<string>();
+    for (const s of filterSelesaiByTanggal(antrian.selesai, targetDate)) {
+      for (const k of buildKeys(s)) selesaiKeys.add(k);
+    }
+    for (const r of [...antrian.meja2, ...antrian.meja4, ...antrian.meja5]) {
+      if (isOnTargetDate(r) && isSelesaiStatus(r)) {
+        for (const k of buildKeys(r)) selesaiKeys.add(k);
+      }
+    }
+
+    const meja5Filtered = antrian.meja5
+      .filter((item) => {
+        if (!isOnTargetDate(item) || isSelesaiStatus(item)) return false;
+        return !buildKeys(item).some((k) => selesaiKeys.has(k));
+      })
+      .map((item) => enrichQueueItem(item, sasaranById, tanggal));
+
+    const meja5Keys = new Set<string>();
+    for (const r of meja5Filtered) {
+      for (const k of buildKeys(r)) meja5Keys.add(k);
+    }
+
+    const meja4Filtered = antrian.meja4
+      .filter((item) => {
+        if (!isOnTargetDate(item) || isSelesaiStatus(item)) return false;
+        return !buildKeys(item).some(
+          (k) => selesaiKeys.has(k) || meja5Keys.has(k)
+        );
+      })
+      .map((item) => enrichQueueItem(item, sasaranById, tanggal));
+
+    const meja4Keys = new Set<string>();
+    for (const r of meja4Filtered) {
+      for (const k of buildKeys(r)) meja4Keys.add(k);
+    }
+
+    const meja2Filtered = antrian.meja2
+      .filter((item) => {
+        if (!isOnTargetDate(item) || isSelesaiStatus(item)) return false;
+        return !buildKeys(item).some(
+          (k) => selesaiKeys.has(k) || meja5Keys.has(k) || meja4Keys.has(k)
+        );
+      })
+      .map((item) => enrichQueueItem(item, sasaranById, tanggal));
+
+    return {
+      meja2QueueList: meja2Filtered,
+      meja4QueueList: meja4Filtered,
+      meja5QueueList: meja5Filtered,
+    };
+  }, [
+    antrian.meja2,
+    antrian.meja4,
+    antrian.meja5,
+    antrian.selesai,
+    sasaranById,
+    tanggal,
+  ]);
+
   const tabs: {
     id: MejaAktif;
     shortTitle: string;
@@ -542,28 +733,21 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     count: number | null;
   }[] = [
     { id: 1, shortTitle: "Meja 1", subtitle: "Daftar", count: null },
-    { id: 2, shortTitle: "Meja 2", subtitle: "Ukur", count: antrian.meja2.length },
-    { id: 4, shortTitle: "Meja 4", subtitle: "Layanan", count: antrian.meja4.length },
-    { id: 5, shortTitle: "Meja 5", subtitle: "Edukasi", count: antrian.meja5.length },
+    { id: 2, shortTitle: "Meja 2", subtitle: "Ukur", count: meja2QueueList.length },
+    { id: 4, shortTitle: "Meja 4", subtitle: "Layanan", count: meja4QueueList.length },
+    { id: 5, shortTitle: "Meja 5", subtitle: "Edukasi", count: meja5QueueList.length },
   ];
 
-  const baseQueueList =
+  // Antrian Meja 2, 4, dan 5 menampilkan SEMUA klaster tanpa disaring tab klaster.
+  // Tab klaster hanya menyaring daftar sasaran di Meja 1.
+  const currentQueueList =
     activeTab === 2
-      ? antrian.meja2
+      ? meja2QueueList
       : activeTab === 4
-        ? antrian.meja4
+        ? meja4QueueList
         : activeTab === 5
-          ? antrian.meja5
+          ? meja5QueueList
           : [];
-
-  const currentQueueList = useMemo(() => {
-    if (filterKelompok === "semua") return baseQueueList;
-    return baseQueueList.filter(
-      (item) =>
-        String(item.kelompok || "").toLowerCase() ===
-        filterKelompok.toLowerCase()
-    );
-  }, [baseQueueList, filterKelompok]);
 
   const selectedProcessingInfo = useMemo(() => {
     if (!selectedItem || activeTab === 1) return null;
@@ -588,6 +772,74 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
     currentUserIdentifiers,
     localLocks,
   ]);
+
+  const selectedLockedState = useMemo((): {
+    message: string;
+    selesaiItem: KunjunganPosyandu | null;
+  } | null => {
+    if (!selectedItem || activeTab === 1) return null;
+    const selIdK = String(selectedItem.id_kunjungan || "").trim();
+    const selIdS = String(selectedItem.id_sasaran || "").trim();
+    const matchesSelected = (r: KunjunganPosyandu) => {
+      const ridK = String(r.id_kunjungan || "").trim();
+      if (selIdK && ridK) return ridK === selIdK;
+      return Boolean(selIdS) && String(r.id_sasaran || "").trim() === selIdS;
+    };
+
+    const finishedEntry = selesaiEntries.find((e) => matchesSelected(e.raw));
+    if (finishedEntry) {
+      return {
+        message: "Pasien sudah selesai di Meja 5",
+        selesaiItem: finishedEntry.enrichedItem,
+      };
+    }
+    if (String(selectedItem.status || "").trim().toLowerCase() === "selesai") {
+      return {
+        message: "Pasien sudah selesai di Meja 5",
+        selesaiItem: resolveSelesaiCardData(selectedItem, sasaranById, tanggal)
+          .enrichedItem,
+      };
+    }
+
+    if (activeTab === 2) {
+      if (meja5QueueList.some(matchesSelected)) {
+        return { message: "Pasien sudah berpindah ke Meja 5", selesaiItem: null };
+      }
+      if (meja4QueueList.some(matchesSelected)) {
+        return { message: "Pasien sudah berpindah ke Meja 4", selesaiItem: null };
+      }
+    } else if (activeTab === 4) {
+      if (meja5QueueList.some(matchesSelected)) {
+        return { message: "Pasien sudah berpindah ke Meja 5", selesaiItem: null };
+      }
+    }
+    return null;
+  }, [
+    selectedItem,
+    activeTab,
+    selesaiEntries,
+    meja4QueueList,
+    meja5QueueList,
+    sasaranById,
+    tanggal,
+  ]);
+
+  // Begitu status pasien berubah (selesai atau pindah meja), langsung hentikan & hapus draft lokalnya
+  useEffect(() => {
+    if (!selectedLockedState || !selectedItem) return;
+    clearPatientDrafts(
+      posyandu,
+      tanggal,
+      String(selectedItem.id_sasaran || "")
+    );
+  }, [selectedLockedState, selectedItem, posyandu, tanggal]);
+
+  const handleKoreksiFromLocked = useMemo(() => {
+    if (!selectedLockedState?.selesaiItem) return null;
+    if (!canKoreksiItem(selectedLockedState.selesaiItem)) return null;
+    const target = selectedLockedState.selesaiItem;
+    return () => handleOpenEditSelesai(target);
+  }, [selectedLockedState, canKoreksiItem]);
 
   if (showLaporan) {
     return (
@@ -614,7 +866,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                 Posyandu ILP
               </h1>
               <span className="rounded-lg border border-[#F2C9D8] bg-[#FCE8EF] px-2 py-0.5 text-[13px] font-bold text-[#9A2F58] sm:text-[11px]">
-                Dewasa &amp; Lansia
+                Bayi · Balita · Apras · Dewasa · Lansia
               </span>
             </div>
             <p className="mt-1 text-[13px] text-[#546B66] sm:text-xs">
@@ -687,19 +939,21 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
           </div>
         </div>
 
-        {/* Baris siklus hidup ringkas: pelayanan Dewasa & Lansia langsung terbuka */}
+        {/* Baris siklus hidup ringkas: klik klaster aktif langsung buka Meja 1 */}
         <div
           aria-label="Siklus hidup Posyandu ILP"
           className="mt-3.5 grid grid-cols-2 gap-2 sm:mt-3 sm:flex sm:flex-wrap sm:gap-1.5"
         >
           {(
             [
-              { label: "Ibu Hamil", enabled: false },
-              { label: "Bayi & Balita", enabled: false },
-              { label: "Anak Sekolah", enabled: false },
-              { label: "Remaja", enabled: false },
-              { label: "Dewasa", enabled: true },
-              { label: "Lansia", enabled: true },
+              { label: "Ibu Hamil", enabled: false as const },
+              { label: "Bayi", enabled: true as const },
+              { label: "Balita", enabled: true as const },
+              { label: "Apras", enabled: true as const },
+              { label: "Anak Sekolah", enabled: false as const },
+              { label: "Remaja", enabled: false as const },
+              { label: "Dewasa", enabled: true as const },
+              { label: "Lansia", enabled: true as const },
             ] as const
           ).map((chip) => {
             if (!chip.enabled) {
@@ -712,27 +966,40 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                 </span>
               );
             }
-            const active =
-              filterKelompok === "semua" || filterKelompok === chip.label;
+            const isSelected = activeTab === 1 && filterKelompok === chip.label;
+            const selectedStyle =
+              chip.label === "Lansia"
+                ? "border-[#A83B64] bg-[#A83B64] text-white"
+                : chip.label === "Bayi"
+                  ? "border-[#0369A1] bg-[#0369A1] text-white"
+                  : chip.label === "Balita"
+                    ? "border-[#047857] bg-[#047857] text-white"
+                    : chip.label === "Apras"
+                      ? "border-[#4338CA] bg-[#4338CA] text-white"
+                      : "border-[#0F766E] bg-[#0F766E] text-white";
+            const softStyle =
+              chip.label === "Lansia"
+                ? "border-[#F2C9D8] bg-[#FCE8EF] text-[#9A2F58] hover:bg-[#F9D6E3]"
+                : chip.label === "Bayi"
+                  ? "border-[#BAE6FD] bg-[#F0F9FF] text-[#0369A1] hover:bg-[#E0F2FE]"
+                  : chip.label === "Balita"
+                    ? "border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:bg-[#D1FAE5]"
+                    : chip.label === "Apras"
+                      ? "border-[#C7D2FE] bg-[#EEF2FF] text-[#4338CA] hover:bg-[#E0E7FF]"
+                      : "border-[#BEE3DA] bg-[#E7F5F1] text-[#0D6B5F] hover:bg-[#D5EEE7]";
             return (
               <button
                 key={chip.label}
                 type="button"
-                onClick={() =>
-                  setFilterKelompok((prev) =>
-                    prev === chip.label ? "semua" : chip.label
-                  )
-                }
+                aria-pressed={isSelected}
+                onClick={() => {
+                  setFilterKelompok(chip.label);
+                  setActiveTab(1);
+                  setSelectedItem(null);
+                  setEditingSelesaiItem(null);
+                }}
                 className={`inline-flex min-h-[48px] items-center justify-center rounded-lg border px-2.5 py-1 text-center text-[15px] font-bold transition-colors sm:min-h-9 sm:text-[11px] ${
-                  filterKelompok === chip.label
-                    ? chip.label === "Lansia"
-                      ? "border-[#A83B64] bg-[#A83B64] text-white"
-                      : "border-[#0F766E] bg-[#0F766E] text-white"
-                    : active
-                      ? chip.label === "Lansia"
-                        ? "border-[#F2C9D8] bg-[#FCE8EF] text-[#9A2F58]"
-                        : "border-[#BEE3DA] bg-[#E7F5F1] text-[#0D6B5F]"
-                      : "border-[#D8D0C2] bg-white text-[#546B66]"
+                  isSelected ? selectedStyle : softStyle
                 }`}
               >
                 {chip.label}
@@ -818,21 +1085,29 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
       {/* Isi Tab Aktif atau Form Edit Kunjungan Selesai */}
       {editingSelesaiItem ? (
         <div className="space-y-3">
-          <div className="rounded-2xl border border-[#0F766E]/30 bg-[#F2FBF8] p-[14px] sm:p-4">
+          <div className="rounded-2xl border border-[#D9B66C] bg-[#FFFDF5] p-[14px] sm:p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 rounded-md bg-[#0F766E] px-2 py-0.5 text-[12px] font-bold text-white sm:text-[11px]">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[#B7791F] px-2.5 py-0.5 text-[12px] font-bold text-white sm:text-[11px]">
                     <Pencil className="h-3 w-3" />
-                    <span>Edit Kunjungan Selesai</span>
+                    <span>Koreksi Data, pasien sudah selesai</span>
                   </span>
                   <JenisBadge jenis={editingSelesaiItem.jenis_kunjungan} />
                 </div>
-                <p className="mt-1 text-[13px] font-medium text-[#1E3B36] sm:text-xs">
+                <p className="mt-1 text-[13px] font-medium text-[#5A4212] sm:text-xs">
                   {editingSelesaiItem.nama || editingSelesaiItem.id_sasaran} ·{" "}
                   {formatTanggalID(getKunjunganTanggal(editingSelesaiItem) || tanggal)} ·
-                  Status tetap Selesai &amp; jenis kunjungan tidak berubah
+                  Status tetap Selesai, tidak kembali ke antrian meja, dan catatan waktu/petugas Meja 1/2/4/5 tidak berubah.
                 </p>
+                {editingSelesaiItem.dikoreksi_oleh ? (
+                  <p className="mt-0.5 text-[12px] text-[#7A5B1F] sm:text-[11px]">
+                    Koreksi terakhir oleh {String(editingSelesaiItem.dikoreksi_oleh)}
+                    {editingSelesaiItem.diubah_pada
+                      ? ` (${String(editingSelesaiItem.diubah_pada).slice(0, 16).replace("T", " ")})`
+                      : ""}
+                  </p>
+                ) : null}
               </div>
             </div>
             <div className="mt-3 grid grid-cols-3 gap-1.5">
@@ -863,39 +1138,91 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
           </div>
 
           {editingSelesaiMeja === 2 ? (
-            <Meja2Pengukuran
-              key={`edit-m2-${editingSelesaiItem.id_kunjungan || editingSelesaiItem.id_sasaran}`}
-              auth={auth}
-              posyandu={posyandu}
-              tanggal={getKunjunganTanggal(editingSelesaiItem) || tanggal}
-              item={editingSelesaiItem}
-              sasaranMaster={
-                sasaranById.get(String(editingSelesaiItem.id_sasaran || "").trim()) ??
-                null
-              }
-              onCancel={() => setEditingSelesaiItem(null)}
-              onSaved={handleSelesaiEdited}
-              onConflict={reloadAntrianSilent}
-              onToast={onToast}
-              editMode
-            />
+            isKlasterAnak(
+              getKlasterFromDates(
+                sasaranById.get(String(editingSelesaiItem.id_sasaran || "").trim())
+                  ?.tanggal_lahir || editingSelesaiItem.tanggal_lahir,
+                getKunjunganTanggal(editingSelesaiItem) || tanggal,
+                editingSelesaiItem.kelompok
+              )
+            ) ? (
+              <Meja2Anak
+                key={`edit-m2-anak-${editingSelesaiItem.id_kunjungan || editingSelesaiItem.id_sasaran}`}
+                auth={auth}
+                posyandu={posyandu}
+                tanggal={getKunjunganTanggal(editingSelesaiItem) || tanggal}
+                item={editingSelesaiItem}
+                sasaranMaster={
+                  sasaranById.get(String(editingSelesaiItem.id_sasaran || "").trim()) ??
+                  null
+                }
+                onCancel={() => setEditingSelesaiItem(null)}
+                onSaved={handleSelesaiEdited}
+                onConflict={reloadAntrianSilent}
+                onToast={onToast}
+                editMode
+              />
+            ) : (
+              <Meja2Pengukuran
+                key={`edit-m2-${editingSelesaiItem.id_kunjungan || editingSelesaiItem.id_sasaran}`}
+                auth={auth}
+                posyandu={posyandu}
+                tanggal={getKunjunganTanggal(editingSelesaiItem) || tanggal}
+                item={editingSelesaiItem}
+                sasaranMaster={
+                  sasaranById.get(String(editingSelesaiItem.id_sasaran || "").trim()) ??
+                  null
+                }
+                onCancel={() => setEditingSelesaiItem(null)}
+                onSaved={handleSelesaiEdited}
+                onConflict={reloadAntrianSilent}
+                onToast={onToast}
+                editMode
+              />
+            )
           ) : editingSelesaiMeja === 4 ? (
-            <Meja4Pelayanan
-              key={`edit-m4-${editingSelesaiItem.id_kunjungan || editingSelesaiItem.id_sasaran}`}
-              auth={auth}
-              posyandu={posyandu}
-              tanggal={getKunjunganTanggal(editingSelesaiItem) || tanggal}
-              item={editingSelesaiItem}
-              sasaranMaster={
-                sasaranById.get(String(editingSelesaiItem.id_sasaran || "").trim()) ??
-                null
-              }
-              onCancel={() => setEditingSelesaiItem(null)}
-              onSaved={handleSelesaiEdited}
-              onConflict={reloadAntrianSilent}
-              onToast={onToast}
-              editMode
-            />
+            isKlasterAnak(
+              getKlasterFromDates(
+                sasaranById.get(String(editingSelesaiItem.id_sasaran || "").trim())
+                  ?.tanggal_lahir || editingSelesaiItem.tanggal_lahir,
+                getKunjunganTanggal(editingSelesaiItem) || tanggal,
+                editingSelesaiItem.kelompok
+              )
+            ) ? (
+              <Meja4Anak
+                key={`edit-m4-anak-${editingSelesaiItem.id_kunjungan || editingSelesaiItem.id_sasaran}`}
+                auth={auth}
+                posyandu={posyandu}
+                tanggal={getKunjunganTanggal(editingSelesaiItem) || tanggal}
+                item={editingSelesaiItem}
+                sasaranMaster={
+                  sasaranById.get(String(editingSelesaiItem.id_sasaran || "").trim()) ??
+                  null
+                }
+                onCancel={() => setEditingSelesaiItem(null)}
+                onSaved={handleSelesaiEdited}
+                onConflict={reloadAntrianSilent}
+                onToast={onToast}
+                editMode
+              />
+            ) : (
+              <Meja4Pelayanan
+                key={`edit-m4-${editingSelesaiItem.id_kunjungan || editingSelesaiItem.id_sasaran}`}
+                auth={auth}
+                posyandu={posyandu}
+                tanggal={getKunjunganTanggal(editingSelesaiItem) || tanggal}
+                item={editingSelesaiItem}
+                sasaranMaster={
+                  sasaranById.get(String(editingSelesaiItem.id_sasaran || "").trim()) ??
+                  null
+                }
+                onCancel={() => setEditingSelesaiItem(null)}
+                onSaved={handleSelesaiEdited}
+                onConflict={reloadAntrianSilent}
+                onToast={onToast}
+                editMode
+              />
+            )
           ) : (
             <Meja5Penyuluhan
               key={`edit-m5-${editingSelesaiItem.id_kunjungan || editingSelesaiItem.id_sasaran}`}
@@ -920,6 +1247,7 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
           loadingSasaran={loadingSasaran}
           registeredIdsToday={registeredIdsToday}
           filterKelompok={filterKelompok}
+          onChangeFilterKelompok={setFilterKelompok}
           onSasaranCreated={(s) =>
             setSasaranList((prev) => {
               const sid = String(s.id_sasaran);
@@ -933,49 +1261,127 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
         />
       ) : selectedItem ? (
         activeTab === 2 ? (
-          <Meja2Pengukuran
-            key={`m2-${selectedItem.id_kunjungan || selectedItem.id_sasaran}`}
-            auth={auth}
-            posyandu={posyandu}
-            tanggal={tanggal}
-            item={selectedItem}
-            sasaranMaster={
-              sasaranById.get(String(selectedItem.id_sasaran || "").trim()) ??
-              null
-            }
-            otherUserProcessingLabel={
-              selectedProcessingInfo?.isProcessingByOther ||
-              selectedProcessingInfo?.isMovedOrDone
-                ? selectedProcessingInfo.label
-                : null
-            }
-            onCancel={() => setSelectedItem(null)}
-            onSaved={handleMeja2Saved}
-            onConflict={reloadAntrianSilent}
-            onToast={onToast}
-          />
+          isKlasterAnak(
+            getKlasterFromDates(
+              sasaranById.get(String(selectedItem.id_sasaran || "").trim())
+                ?.tanggal_lahir || selectedItem.tanggal_lahir,
+              tanggal,
+              selectedItem.kelompok
+            )
+          ) ? (
+            <Meja2Anak
+              key={`m2-anak-${selectedItem.id_kunjungan || selectedItem.id_sasaran}`}
+              auth={auth}
+              posyandu={posyandu}
+              tanggal={tanggal}
+              item={selectedItem}
+              sasaranMaster={
+                sasaranById.get(String(selectedItem.id_sasaran || "").trim()) ??
+                null
+              }
+              otherUserProcessingLabel={
+                selectedLockedState
+                  ? null
+                  : selectedProcessingInfo?.isProcessingByOther ||
+                      selectedProcessingInfo?.isMovedOrDone
+                    ? selectedProcessingInfo.label
+                    : null
+              }
+              lockedStatusMessage={selectedLockedState?.message ?? null}
+              onKoreksiData={handleKoreksiFromLocked}
+              onCancel={handleCloseSelectedToQueue}
+              onSaved={handleMeja2Saved}
+              onConflict={reloadAntrianSilent}
+              onToast={onToast}
+            />
+          ) : (
+            <Meja2Pengukuran
+              key={`m2-${selectedItem.id_kunjungan || selectedItem.id_sasaran}`}
+              auth={auth}
+              posyandu={posyandu}
+              tanggal={tanggal}
+              item={selectedItem}
+              sasaranMaster={
+                sasaranById.get(String(selectedItem.id_sasaran || "").trim()) ??
+                null
+              }
+              otherUserProcessingLabel={
+                selectedLockedState
+                  ? null
+                  : selectedProcessingInfo?.isProcessingByOther ||
+                      selectedProcessingInfo?.isMovedOrDone
+                    ? selectedProcessingInfo.label
+                    : null
+              }
+              lockedStatusMessage={selectedLockedState?.message ?? null}
+              onKoreksiData={handleKoreksiFromLocked}
+              onCancel={handleCloseSelectedToQueue}
+              onSaved={handleMeja2Saved}
+              onConflict={reloadAntrianSilent}
+              onToast={onToast}
+            />
+          )
         ) : activeTab === 4 ? (
-          <Meja4Pelayanan
-            key={`m4-${selectedItem.id_kunjungan || selectedItem.id_sasaran}`}
-            auth={auth}
-            posyandu={posyandu}
-            tanggal={tanggal}
-            item={selectedItem}
-            sasaranMaster={
-              sasaranById.get(String(selectedItem.id_sasaran || "").trim()) ??
-              null
-            }
-            otherUserProcessingLabel={
-              selectedProcessingInfo?.isProcessingByOther ||
-              selectedProcessingInfo?.isMovedOrDone
-                ? selectedProcessingInfo.label
-                : null
-            }
-            onCancel={() => setSelectedItem(null)}
-            onSaved={handleMeja4Saved}
-            onConflict={reloadAntrianSilent}
-            onToast={onToast}
-          />
+          isKlasterAnak(
+            getKlasterFromDates(
+              sasaranById.get(String(selectedItem.id_sasaran || "").trim())
+                ?.tanggal_lahir || selectedItem.tanggal_lahir,
+              tanggal,
+              selectedItem.kelompok
+            )
+          ) ? (
+            <Meja4Anak
+              key={`m4-anak-${selectedItem.id_kunjungan || selectedItem.id_sasaran}`}
+              auth={auth}
+              posyandu={posyandu}
+              tanggal={tanggal}
+              item={selectedItem}
+              sasaranMaster={
+                sasaranById.get(String(selectedItem.id_sasaran || "").trim()) ??
+                null
+              }
+              otherUserProcessingLabel={
+                selectedLockedState
+                  ? null
+                  : selectedProcessingInfo?.isProcessingByOther ||
+                      selectedProcessingInfo?.isMovedOrDone
+                    ? selectedProcessingInfo.label
+                    : null
+              }
+              lockedStatusMessage={selectedLockedState?.message ?? null}
+              onKoreksiData={handleKoreksiFromLocked}
+              onCancel={handleCloseSelectedToQueue}
+              onSaved={handleMeja4Saved}
+              onConflict={reloadAntrianSilent}
+              onToast={onToast}
+            />
+          ) : (
+            <Meja4Pelayanan
+              key={`m4-${selectedItem.id_kunjungan || selectedItem.id_sasaran}`}
+              auth={auth}
+              posyandu={posyandu}
+              tanggal={tanggal}
+              item={selectedItem}
+              sasaranMaster={
+                sasaranById.get(String(selectedItem.id_sasaran || "").trim()) ??
+                null
+              }
+              otherUserProcessingLabel={
+                selectedLockedState
+                  ? null
+                  : selectedProcessingInfo?.isProcessingByOther ||
+                      selectedProcessingInfo?.isMovedOrDone
+                    ? selectedProcessingInfo.label
+                    : null
+              }
+              lockedStatusMessage={selectedLockedState?.message ?? null}
+              onKoreksiData={handleKoreksiFromLocked}
+              onCancel={handleCloseSelectedToQueue}
+              onSaved={handleMeja4Saved}
+              onConflict={reloadAntrianSilent}
+              onToast={onToast}
+            />
+          )
         ) : (
           <Meja5Penyuluhan
             key={`m5-${selectedItem.id_kunjungan || selectedItem.id_sasaran}`}
@@ -984,12 +1390,16 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
             tanggal={tanggal}
             item={selectedItem}
             otherUserProcessingLabel={
-              selectedProcessingInfo?.isProcessingByOther ||
-              selectedProcessingInfo?.isMovedOrDone
-                ? selectedProcessingInfo.label
-                : null
+              selectedLockedState
+                ? null
+                : selectedProcessingInfo?.isProcessingByOther ||
+                    selectedProcessingInfo?.isMovedOrDone
+                  ? selectedProcessingInfo.label
+                  : null
             }
-            onCancel={() => setSelectedItem(null)}
+            lockedStatusMessage={selectedLockedState?.message ?? null}
+            onKoreksiData={handleKoreksiFromLocked}
+            onCancel={handleCloseSelectedToQueue}
             onSaved={handleMeja5Saved}
             onConflict={reloadAntrianSilent}
             onToast={onToast}
@@ -1056,13 +1466,30 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                         <JenisBadge jenis={item.jenis_kunjungan} />
                         <KelompokBadge kelompok={item.kelompok} />
                       </div>
-                      <p className="mt-1 text-[13px] text-[#546B66] sm:text-xs">
-                        {item.umur ? `${item.umur} th · ` : ""}
-                        {item.bb ? `BB ${item.bb} kg` : "Belum diukur"}
-                        {item.sistol && item.diastol
-                          ? ` · TD ${item.sistol}/${item.diastol}`
-                          : ""}
-                      </p>
+                      {(() => {
+                        const dob = String(item.tanggal_lahir || "");
+                        const isAnakCard = isKlasterAnak(item.kelompok);
+                        return (
+                          <p className="mt-1 text-[13px] text-[#546B66] sm:text-xs">
+                            {isAnakCard
+                              ? `${formatUmurLabel(dob, tanggal, item.umur)} · `
+                              : item.umur !== undefined && item.umur !== ""
+                                ? `${item.umur} th · `
+                                : ""}
+                            {item.bb ? `BB ${item.bb} kg` : "Belum diukur"}
+                            {isAnakCard
+                              ? item.tb
+                                ? ` · ${item.posisi_ukur === "PB" ? "PB" : "TB"} ${item.tb} cm`
+                                : ""
+                              : item.sistol && item.diastol
+                                ? ` · TD ${item.sistol}/${item.diastol}`
+                                : ""}
+                            {isAnakCard && item.bb_u_kategori && item.bb_u_kategori !== "-"
+                              ? ` · ${item.bb_u_kategori}`
+                              : ""}
+                          </p>
+                        );
+                      })()}
                       {processingInfo.label ? (
                         <p className="mt-1 inline-flex items-center gap-1 text-[13px] font-bold text-[#9A6200] sm:text-[11px]">
                           <Clock className="h-3.5 w-3.5 shrink-0 sm:h-3 sm:w-3" />
@@ -1147,20 +1574,36 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                             {umurKlusterText}
                           </p>
                         ) : null}
-                        <p className="mt-0.5 text-[13px] text-[#546B66] sm:text-xs">
-                          TD {raw.sistol || "-"}/{raw.diastol || "-"} · BB{" "}
-                          {raw.bb || "-"} kg · GDS {raw.gds || "-"}
-                        </p>
+                        {isKlasterAnak(enrichedItem.kelompok) ? (
+                          <p className="mt-0.5 text-[13px] text-[#546B66] sm:text-xs">
+                            BB {raw.bb || "-"} kg ·{" "}
+                            {raw.posisi_ukur === "PB" ? "PB" : "TB"}{" "}
+                            {raw.tb || "-"} cm
+                            {raw.bb_u_kategori && raw.bb_u_kategori !== "-"
+                              ? ` · BB/U ${raw.bb_u_kategori}`
+                              : ""}
+                            {raw.tb_u_kategori && raw.tb_u_kategori !== "-"
+                              ? ` · ${raw.posisi_ukur === "PB" ? "PB/U" : "TB/U"} ${raw.tb_u_kategori}`
+                              : ""}
+                          </p>
+                        ) : (
+                          <p className="mt-0.5 text-[13px] text-[#546B66] sm:text-xs">
+                            TD {raw.sistol || "-"}/{raw.diastol || "-"} · BB{" "}
+                            {raw.bb || "-"} kg · GDS {raw.gds || "-"}
+                          </p>
+                        )}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEditSelesai(enrichedItem)}
-                        aria-label={`Edit kunjungan ${displayName}`}
-                        className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[#0F766E]/30 bg-[#F2FBF8] px-3.5 text-[14px] font-bold text-[#0F766E] transition-colors hover:bg-[#E1F4EF] sm:min-h-9 sm:px-3 sm:text-xs"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                        <span>Edit</span>
-                      </button>
+                      {canKoreksiItem(enrichedItem) ? (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditSelesai(enrichedItem)}
+                          aria-label={`Koreksi data kunjungan ${displayName}`}
+                          className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-[#0F766E]/30 bg-[#F2FBF8] px-3.5 text-[14px] font-bold text-[#0F766E] transition-colors hover:bg-[#E1F4EF] sm:min-h-9 sm:px-3 sm:text-xs"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          <span>Koreksi Data</span>
+                        </button>
+                      ) : null}
                     </div>
                   );
                 })}
@@ -1213,15 +1656,17 @@ export function PosyanduILPView({ auth, onToast }: PosyanduILPViewProps) {
                 ) : null}
               </div>
             ) : null}
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleOpenEditSelesai(viewSelesaiDisplay.enrichedItem)}
-                className="flex h-[52px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#0F766E] bg-[#F2FBF8] text-[16px] font-bold text-[#0F766E] transition-colors hover:bg-[#E1F4EF] sm:h-11 sm:text-sm"
-              >
-                <Pencil className="h-4 w-4" />
-                <span>Edit</span>
-              </button>
+            <div className={`mt-4 grid gap-2 ${canKoreksiItem(viewSelesaiDisplay.enrichedItem) ? "grid-cols-2" : "grid-cols-1"}`}>
+              {canKoreksiItem(viewSelesaiDisplay.enrichedItem) ? (
+                <button
+                  type="button"
+                  onClick={() => handleOpenEditSelesai(viewSelesaiDisplay.enrichedItem)}
+                  className="flex h-[52px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#0F766E] bg-[#F2FBF8] text-[16px] font-bold text-[#0F766E] transition-colors hover:bg-[#E1F4EF] sm:h-11 sm:text-sm"
+                >
+                  <Pencil className="h-4 w-4" />
+                  <span>Koreksi Data</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => setViewSelesaiItem(null)}

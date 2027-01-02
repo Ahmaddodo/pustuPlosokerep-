@@ -318,16 +318,180 @@ export function parseStringList(val: unknown): string[] {
 
 export function parseKunjunganDetail(detail: unknown): KunjunganDetail {
   if (!detail) return {};
-  if (typeof detail === "object") return detail as KunjunganDetail;
+  if (typeof detail === "object" && !Array.isArray(detail)) {
+    return detail as KunjunganDetail;
+  }
   if (typeof detail === "string") {
-    try {
-      const parsed = JSON.parse(detail);
-      if (parsed && typeof parsed === "object") return parsed as KunjunganDetail;
-    } catch {
-      return {};
+    let current: unknown = detail.trim();
+    if (!current || current === "{}") return {};
+    for (let i = 0; i < 2; i++) {
+      if (typeof current !== "string") break;
+      try {
+        current = JSON.parse(current);
+      } catch {
+        return {};
+      }
+    }
+    if (current && typeof current === "object" && !Array.isArray(current)) {
+      return current as KunjunganDetail;
     }
   }
   return {};
+}
+
+export function getKunjunganDetail(
+  item: { detail?: unknown; detail_json?: unknown } | null | undefined
+): KunjunganDetail {
+  if (!item) return {};
+  const fromDetail = parseKunjunganDetail(item.detail);
+  const fromDetailJson = parseKunjunganDetail(item.detail_json);
+  const hasDetail = Object.keys(fromDetail).length > 0;
+  const hasDetailJson = Object.keys(fromDetailJson).length > 0;
+  if (hasDetailJson && !hasDetail) return fromDetailJson;
+  if (hasDetail && !hasDetailJson) return fromDetail;
+  return { ...fromDetail, ...fromDetailJson };
+}
+
+const DETAIL_SECTION_ORDER = [
+  "pengukuran",
+  "anak",
+  "lab",
+  "ptm",
+  "mata_telinga",
+  "puma",
+  "tbc",
+  "skilas",
+  "aks",
+  "asi_mpasi",
+  "vitamin_a",
+  "obat_cacing",
+  "kpsp",
+  "skrining_lain",
+  "konsultasi",
+  "saran_rujuk",
+] as const;
+
+function isMeaningfulDetailValue(val: unknown): boolean {
+  if (val === null || val === undefined) return false;
+  if (typeof val === "string") return val.trim() !== "";
+  if (typeof val === "number") return Number.isFinite(val);
+  if (typeof val === "boolean") return true;
+  if (Array.isArray(val)) return val.length > 0;
+  if (typeof val === "object") return Object.keys(val as Record<string, unknown>).length > 0;
+  return false;
+}
+
+export function pruneEmptyDetailSection<T extends Record<string, unknown>>(
+  section: T | null | undefined
+): Partial<T> | undefined {
+  if (!section || typeof section !== "object" || Array.isArray(section)) {
+    return undefined;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(section)) {
+    if (val === null || val === undefined) continue;
+    if (typeof val === "string") {
+      if (val.trim() !== "") out[key] = val;
+      continue;
+    }
+    if (typeof val === "number") {
+      if (Number.isFinite(val)) out[key] = val;
+      continue;
+    }
+    if (typeof val === "boolean") {
+      out[key] = val;
+      continue;
+    }
+    if (Array.isArray(val)) {
+      const cleaned = val
+        .map((entry) => (typeof entry === "string" ? entry.trim() : entry))
+        .filter((entry) => entry !== "" && entry !== null && entry !== undefined);
+      if (cleaned.length > 0) out[key] = cleaned;
+      continue;
+    }
+    if (typeof val === "object") {
+      const nested = pruneEmptyDetailSection(val as Record<string, unknown>);
+      if (nested) out[key] = nested;
+    }
+  }
+  return Object.keys(out).length > 0 ? (out as Partial<T>) : undefined;
+}
+
+export function compactDetailPayload(
+  raw: Record<string, unknown> | null | undefined
+): KunjunganDetail {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (val === null || val === undefined) continue;
+    if (typeof val === "string") {
+      if (val.trim() !== "") out[key] = val;
+      continue;
+    }
+    if (typeof val === "number") {
+      if (Number.isFinite(val)) out[key] = val;
+      continue;
+    }
+    if (typeof val === "boolean") {
+      out[key] = val;
+      continue;
+    }
+    if (Array.isArray(val)) {
+      if (val.length > 0) out[key] = val;
+      continue;
+    }
+    if (typeof val === "object") {
+      const pruned = pruneEmptyDetailSection(val as Record<string, unknown>);
+      if (pruned) out[key] = pruned;
+    }
+  }
+  return out as KunjunganDetail;
+}
+
+export function getDetailSectionKeys(detail: unknown): string[] {
+  const parsed = parseKunjunganDetail(detail);
+  const nonEmptyKeys = Object.entries(parsed)
+    .filter(([, val]) => isMeaningfulDetailValue(val))
+    .map(([key]) => key);
+  const orderMap = new Map<string, number>(
+    DETAIL_SECTION_ORDER.map((k, idx) => [k, idx])
+  );
+  return nonEmptyKeys.sort((a, b) => {
+    const ia = orderMap.has(a) ? (orderMap.get(a) as number) : 999;
+    const ib = orderMap.has(b) ? (orderMap.get(b) as number) : 999;
+    if (ia !== ib) return ia - ib;
+    return a.localeCompare(b);
+  });
+}
+
+export function formatDetailSectionsLabel(detailOrKeys: unknown): string {
+  const keys = Array.isArray(detailOrKeys)
+    ? (detailOrKeys as string[])
+    : getDetailSectionKeys(detailOrKeys);
+  return keys.length > 0 ? keys.join(", ") : "(kosong)";
+}
+
+export interface DetailReadbackResult {
+  sentKeys: string[];
+  serverKeys: string[];
+  missingKeys: string[];
+  hasMismatch: boolean;
+}
+
+export function compareDetailSections(
+  sentDetail: unknown,
+  serverDetail: unknown
+): DetailReadbackResult {
+  const sentKeys = getDetailSectionKeys(sentDetail);
+  const serverKeys = getDetailSectionKeys(serverDetail);
+  const serverSet = new Set(serverKeys);
+  const missingKeys = sentKeys.filter((k) => !serverSet.has(k));
+  return {
+    sentKeys,
+    serverKeys,
+    missingKeys,
+    hasMismatch: missingKeys.length > 0,
+  };
 }
 
 export function previewIMT(
@@ -782,6 +946,18 @@ export function clearDraft(key: string): void {
   }
 }
 
+export function clearPatientDrafts(
+  posyandu: number,
+  tanggal: string,
+  idSasaran: string
+): void {
+  const sid = String(idSasaran || "").trim();
+  if (!sid) return;
+  for (const m of [1, 2, 4, 5]) {
+    clearDraft(getDraftKey(posyandu, tanggal, m, sid));
+  }
+}
+
 export function getPosyanduRoleLabel(role: string | undefined): string {
   const r = String(role || "").toLowerCase();
   if (r === "admin") return "Admin";
@@ -1110,4 +1286,25 @@ export function formatStatusConflictMessage(errOrMessage: unknown): string {
     "Data tidak disimpan karena status pasien sudah berubah atau sudah diproses meja/petugas lain. Daftar antrian sedang dimuat ulang agar data tidak tertimpa.";
   if (!cleaned) return base;
   return `${base} (${cleaned})`;
+}
+
+export function extractLockedStatusLabel(errOrMessage: unknown): string {
+  const raw =
+    errOrMessage instanceof Error
+      ? errOrMessage.message
+      : typeof errOrMessage === "string"
+        ? errOrMessage
+        : "";
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes("selesai di meja 5") ||
+    lower.includes("sudah selesai") ||
+    lower.includes("already completed")
+  ) {
+    return "Pasien sudah selesai di Meja 5";
+  }
+  if (lower.includes("meja 5")) return "Pasien sudah berpindah ke Meja 5";
+  if (lower.includes("meja 4")) return "Pasien sudah berpindah ke Meja 4";
+  if (lower.includes("meja 2")) return "Pasien sudah berpindah ke Meja 2";
+  return "Status pasien sudah berubah atau sudah diproses meja lain";
 }

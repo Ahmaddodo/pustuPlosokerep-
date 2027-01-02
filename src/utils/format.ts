@@ -88,18 +88,190 @@ export function formatWaktuUpdateWIB(isoOrDate?: string | Date | null): string {
   }
 }
 
-export function normalizeDateInput(dateStr: string | null | undefined): string {
-  if (!dateStr) return "";
+const ID_MONTH_MAP: Record<string, number> = {
+  jan: 1,
+  januari: 1,
+  january: 1,
+  feb: 2,
+  peb: 2,
+  februari: 2,
+  pebruari: 2,
+  february: 2,
+  mar: 3,
+  maret: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  mei: 5,
+  may: 5,
+  jun: 6,
+  juni: 6,
+  june: 6,
+  jul: 7,
+  juli: 7,
+  july: 7,
+  agu: 8,
+  agt: 8,
+  agustus: 8,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  okt: 10,
+  oktober: 10,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  des: 12,
+  desember: 12,
+  dec: 12,
+  december: 12,
+};
+
+function formatValidYMD(year: number, month: number, day: number): string {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    year < 1850 ||
+    year > 2150 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return "";
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return "";
+  }
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function formatDateInWIB(date: Date): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === "year")?.value;
+    const m = parts.find((p) => p.type === "month")?.value;
+    const d = parts.find((p) => p.type === "day")?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback local
+  }
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function excelSerialToISO(serial: number): string {
+  if (!Number.isFinite(serial) || serial < 1 || serial > 80000) return "";
+  // Epoch spreadsheet (Google Sheets & Excel): 1899-12-30
+  const ms = Math.round(serial) * 86400000;
+  const d = new Date(Date.UTC(1899, 11, 30) + ms);
+  if (Number.isNaN(d.getTime())) return "";
+  return formatValidYMD(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+}
+
+export function normalizeDateInput(
+  dateStr: string | number | Date | null | undefined
+): string {
+  if (dateStr === null || dateStr === undefined || dateStr === "") return "";
+
+  if (dateStr instanceof Date) {
+    if (Number.isNaN(dateStr.getTime())) return "";
+    return formatDateInWIB(dateStr);
+  }
+
+  if (typeof dateStr === "number") {
+    return excelSerialToISO(dateStr);
+  }
+
   const trimmed = String(dateStr).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) return trimmed.slice(0, 10);
+  if (!trimmed) return "";
+
+  // 1. YYYY-MM-DD / YYYY/MM/DD
+  const ymd = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(trimmed);
+  if (ymd) {
+    const valid = formatValidYMD(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
+    return valid || "";
+  }
+
+  // 2. ISO timestamp YYYY-MM-DDT...
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})T(.*)$/.exec(trimmed);
+  if (isoMatch) {
+    const rest = isoMatch[4];
+    // Jika tengah malam UTC persis (T00:00:00Z) tanpa jam lokal WIB, pakai bagian tanggalnya langsung.
+    if (/^00:00:00(\.0+)?Z?$/i.test(rest)) {
+      return formatValidYMD(
+        Number(isoMatch[1]),
+        Number(isoMatch[2]),
+        Number(isoMatch[3])
+      );
+    }
+    const parsedIso = new Date(trimmed);
+    if (!Number.isNaN(parsedIso.getTime())) {
+      return formatDateInWIB(parsedIso);
+    }
+    return formatValidYMD(
+      Number(isoMatch[1]),
+      Number(isoMatch[2]),
+      Number(isoMatch[3])
+    );
+  }
+
+  // 3. DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY (contoh: 15-08-2012 & 15/08/2012 -> 2012-08-15)
+  const dmy = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(trimmed);
+  if (dmy) {
+    const valid = formatValidYMD(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
+    return valid || "";
+  }
+
+  // 4. Angka serial tanggal dari spreadsheet (string numerik, mis. "41136")
+  if (/^\d{4,5}(\.\d+)?$/.test(trimmed)) {
+    const serial = Number(trimmed);
+    if (serial >= 1 && serial <= 80000) {
+      return excelSerialToISO(serial);
+    }
+  }
+
+  // 5. Nama bulan Indonesia/Inggris (mis. "15 Agustus 2012", "15 Agu 2012")
+  const textMonth = /^(\d{1,2})[\s-]+([a-zA-Z]+)[\s,.-]+(\d{4})$/.exec(trimmed);
+  if (textMonth) {
+    const monthNum = ID_MONTH_MAP[textMonth[2].toLowerCase()];
+    if (monthNum) {
+      const valid = formatValidYMD(
+        Number(textMonth[3]),
+        monthNum,
+        Number(textMonth[1])
+      );
+      return valid || "";
+    }
+  }
+
+  // 6. String Date umum dari spreadsheet (mis. "Wed Aug 15 2012 00:00:00 GMT+0700 ...")
   const parsed = new Date(trimmed);
   if (!Number.isNaN(parsed.getTime())) {
-    const y = parsed.getFullYear();
-    const m = String(parsed.getMonth() + 1).padStart(2, "0");
-    const d = String(parsed.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
+    const res = formatDateInWIB(parsed);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(res);
+    if (m) {
+      return formatValidYMD(Number(m[1]), Number(m[2]), Number(m[3]));
+    }
+    return res;
   }
+
   return trimmed;
 }
 

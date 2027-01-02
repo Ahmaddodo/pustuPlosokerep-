@@ -134,7 +134,7 @@ function RujukanEditableRow({
         {row.nik || "-"}
       </td>
       <td className="min-w-[125px] border border-black px-2 py-1.5 text-center whitespace-nowrap">
-        {row.umur ?? "-"} th / {row.jk || "-"} / {row.kelompok}
+        {row.umurLabel || `${row.umur ?? "-"} th`} / {row.jk || "-"} / {row.kelompok}
       </td>
       <td className="min-w-[95px] border border-black px-2 py-1.5 text-center whitespace-nowrap">
         {formatTanggalID(row.tanggal_rujuk)}
@@ -409,7 +409,7 @@ export function TabTidakHadirView({
                     {r.nik || "-"}
                   </td>
                   <td className="border border-black px-2 py-1.5 text-center whitespace-nowrap">
-                    {r.umur ?? "-"} th / {r.jk || "-"} / {r.kelompok}
+                    {r.umurLabel || `${r.umur ?? "-"} th`} / {r.jk || "-"} / {r.kelompok}
                   </td>
                   <td className="border border-black px-2 py-1.5">
                     {r.alamat || "-"}

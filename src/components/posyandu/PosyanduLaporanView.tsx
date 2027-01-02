@@ -21,11 +21,13 @@ import {
 } from "lucide-react";
 import {
   laporanBulananApi,
+  listImunisasiAnakApi,
   listKunjunganApi,
   listSasaranApi,
   listSasaranRiilApi,
 } from "../../posyanduApi";
 import type {
+  ImunisasiAnakRecord,
   KunjunganPosyandu,
   LaporanBulananPosyandu,
   PosyanduAuthSession,
@@ -75,6 +77,7 @@ import {
   type CoverageCell,
   type LaporanDataSasaranResult,
 } from "../../utils/sasaranRiil";
+import { getKlasterFromDates } from "../../utils/whoAnak";
 import {
   generateCakupanSasaran5Pdf,
   generateLansiaSkilasAksPdf,
@@ -97,6 +100,24 @@ import {
   TabSkriningPtmView,
   TabTidakHadirView,
 } from "./LaporanTabTambahan";
+import {
+  computeCakupanAntigenReport,
+  computeImunisasiTertinggalReport,
+  computeKartuBantuAnakReport,
+  computeRekapAnakReport,
+} from "../../utils/posyanduLaporanAnak";
+import {
+  generateCakupanAntigenPdf,
+  generateImunisasiTertinggalPdf,
+  generateKartuBantuAnakPdf,
+  generateRekapAnakPdf,
+} from "../../utils/pdfPosyanduAnak";
+import {
+  TabCakupanAntigenView,
+  TabImunisasiTertinggalView,
+  TabKartuBantuAnakView,
+  TabRekapAnakView,
+} from "./LaporanTabAnak";
 import { SasaranRiilSettingsView } from "./SasaranRiilSettingsView";
 
 type LaporanTab =
@@ -108,7 +129,11 @@ type LaporanTab =
   | "tidak_hadir"
   | "skrining_ptm"
   | "lansia_skilas_aks"
-  | "cakupan_sasaran";
+  | "cakupan_sasaran"
+  | "rekap_anak"
+  | "kartu_bantu_anak"
+  | "imunisasi_tertinggal"
+  | "cakupan_antigen";
 
 function isExtraTab(tab: LaporanTab): boolean {
   return (
@@ -116,7 +141,11 @@ function isExtraTab(tab: LaporanTab): boolean {
     tab === "tidak_hadir" ||
     tab === "skrining_ptm" ||
     tab === "lansia_skilas_aks" ||
-    tab === "cakupan_sasaran"
+    tab === "cakupan_sasaran" ||
+    tab === "rekap_anak" ||
+    tab === "kartu_bantu_anak" ||
+    tab === "imunisasi_tertinggal" ||
+    tab === "cakupan_antigen"
   );
 }
 
@@ -272,9 +301,10 @@ export function PosyanduLaporanView({
     useState<LaporanDataSasaranResult | null>(null);
   const [loadingDataSasaran, setLoadingDataSasaran] = useState(false);
 
-  // State E: 5 Tab Laporan Tambahan
+  // State E: Tab Laporan Tambahan & Klaster Anak
   const [extraSasaranList, setExtraSasaranList] = useState<SasaranPosyandu[]>([]);
   const [extraKunjunganAll, setExtraKunjunganAll] = useState<KunjunganPosyandu[]>([]);
+  const [extraImunisasiList, setExtraImunisasiList] = useState<ImunisasiAnakRecord[]>([]);
   const [loadingExtra, setLoadingExtra] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -577,8 +607,23 @@ export function PosyanduLaporanView({
       if (activeTab === "cakupan_sasaran") {
         await loadSasaranRiil();
       }
+      let imunMerged: ImunisasiAnakRecord[] = [];
+      if (
+        activeTab === "imunisasi_tertinggal" ||
+        activeTab === "cakupan_antigen"
+      ) {
+        try {
+          imunMerged = await listImunisasiAnakApi(
+            auth,
+            posyandu > 0 ? { posyandu } : {}
+          );
+        } catch {
+          imunMerged = [];
+        }
+      }
 
       if (seq !== extraReqSeqRef.current) return;
+      setExtraImunisasiList(imunMerged);
 
       const sasMerged: SasaranPosyandu[] = [];
       sasResults.forEach((res, idx) => {
@@ -671,7 +716,10 @@ export function PosyanduLaporanView({
     const q = searchQuery.trim().toLowerCase();
     return sasaranList.filter((s) => {
       const umur = hitungUmur(s.tanggal_lahir, todayISO);
-      const klp = getKelompokUsia(umur) || String(s.kelompok || "");
+      const klp =
+        getKlasterFromDates(s.tanggal_lahir, todayISO, s.kelompok) ||
+        getKelompokUsia(umur) ||
+        String(s.kelompok || "");
       if (
         filterKluster !== "semua" &&
         klp.toLowerCase() !== filterKluster.toLowerCase()
@@ -701,8 +749,13 @@ export function PosyanduLaporanView({
     ? hitungUmur(selectedSasaran.tanggal_lahir, todayISO)
     : null;
   const selectedSasaranKelompok = selectedSasaran
-    ? getKelompokUsia(selectedSasaranUmur) ||
-      String(selectedSasaran.kelompok || "Dewasa")
+    ? getKlasterFromDates(
+        selectedSasaran.tanggal_lahir,
+        todayISO,
+        selectedSasaran.kelompok
+      ) ||
+      getKelompokUsia(selectedSasaranUmur) ||
+      String(selectedSasaran.kelompok || "")
     : "";
   const isSelectedLansia =
     selectedSasaranKelompok.toLowerCase() === "lansia";
@@ -756,6 +809,50 @@ export function PosyanduLaporanView({
         tahun
       ),
     [extraKunjunganBulan, extraSasaranList, bulan, tahun]
+  );
+
+  const rekapAnakReport = useMemo(
+    () =>
+      computeRekapAnakReport(
+        extraSasaranList,
+        extraKunjunganBulan,
+        extraKunjunganAll,
+        bulan,
+        tahun
+      ),
+    [extraSasaranList, extraKunjunganBulan, extraKunjunganAll, bulan, tahun]
+  );
+
+  const kartuBantuAnakRows = useMemo(
+    () =>
+      computeKartuBantuAnakReport(
+        extraSasaranList,
+        extraKunjunganBulan,
+        posyandu
+      ),
+    [extraSasaranList, extraKunjunganBulan, posyandu]
+  );
+
+  const imunisasiTertinggalRows = useMemo(
+    () =>
+      computeImunisasiTertinggalReport(
+        extraSasaranList,
+        extraImunisasiList,
+        bulan,
+        tahun
+      ),
+    [extraSasaranList, extraImunisasiList, bulan, tahun]
+  );
+
+  const cakupanAntigenRows = useMemo(
+    () =>
+      computeCakupanAntigenReport(
+        extraSasaranList,
+        extraImunisasiList,
+        bulan,
+        tahun
+      ),
+    [extraSasaranList, extraImunisasiList, bulan, tahun]
   );
 
   const lansiaSkilasAksReport = useMemo(
@@ -899,6 +996,19 @@ export function PosyanduLaporanView({
         );
       } else if (activeTab === "cakupan_sasaran") {
         res = generateCakupanSasaran5Pdf(cakupanSasaran5Reports, bulan, tahun);
+      } else if (activeTab === "rekap_anak") {
+        res = generateRekapAnakPdf(rekapAnakReport, posyandu, bulan, tahun);
+      } else if (activeTab === "kartu_bantu_anak") {
+        res = generateKartuBantuAnakPdf(kartuBantuAnakRows, posyandu, bulan, tahun);
+      } else if (activeTab === "imunisasi_tertinggal") {
+        res = generateImunisasiTertinggalPdf(
+          imunisasiTertinggalRows,
+          posyandu,
+          bulan,
+          tahun
+        );
+      } else if (activeTab === "cakupan_antigen") {
+        res = generateCakupanAntigenPdf(cakupanAntigenRows, posyandu, bulan, tahun);
       } else {
         res = generateRekapitulasiKemenkesPdf(rekapList, bulan, tahun);
       }
@@ -1099,6 +1209,29 @@ export function PosyanduLaporanView({
             <PieChart className="h-4 w-4 shrink-0" />
             <span>Cakupan Sasaran</span>
           </button>
+          {(
+            [
+              { id: "rekap_anak", label: "Rekap Anak" },
+              { id: "kartu_bantu_anak", label: "Kartu Bantu Anak" },
+              { id: "imunisasi_tertinggal", label: "Imunisasi Tertinggal" },
+              { id: "cakupan_antigen", label: "Cakupan Antigen" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === t.id}
+              onClick={() => setActiveTab(t.id)}
+              className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold whitespace-nowrap transition-colors sm:text-sm ${
+                activeTab === t.id
+                  ? "border-[#0369A1] bg-[#0369A1] text-white"
+                  : "border-[#BAE6FD] bg-[#F0F9FF] text-[#0369A1] hover:bg-[#E0F2FE]"
+              }`}
+            >
+              <span>{t.label}</span>
+            </button>
+          ))}
         </div>
 
         {/* Filter Posyandu, Bulan, Tahun */}
@@ -2140,6 +2273,38 @@ export function PosyanduLaporanView({
           <TabCakupanSasaran5View
             reports={cakupanSasaran5Reports}
             periodeLabel={periodeLabel}
+          />
+        ) : activeTab === "rekap_anak" ? (
+          <TabRekapAnakView
+            report={rekapAnakReport}
+            periodeLabel={periodeLabel}
+            posLabel={
+              posyandu === 0 ? "Semua Posyandu (1–4)" : `Posyandu ILP ${posyandu}`
+            }
+          />
+        ) : activeTab === "kartu_bantu_anak" ? (
+          <TabKartuBantuAnakView
+            rows={kartuBantuAnakRows}
+            periodeLabel={periodeLabel}
+            posLabel={
+              posyandu === 0 ? "Semua Posyandu (1–4)" : `Posyandu ILP ${posyandu}`
+            }
+          />
+        ) : activeTab === "imunisasi_tertinggal" ? (
+          <TabImunisasiTertinggalView
+            rows={imunisasiTertinggalRows}
+            periodeLabel={periodeLabel}
+            posLabel={
+              posyandu === 0 ? "Semua Posyandu (1–4)" : `Posyandu ILP ${posyandu}`
+            }
+          />
+        ) : activeTab === "cakupan_antigen" ? (
+          <TabCakupanAntigenView
+            rows={cakupanAntigenRows}
+            periodeLabel={periodeLabel}
+            posLabel={
+              posyandu === 0 ? "Semua Posyandu (1–4)" : `Posyandu ILP ${posyandu}`
+            }
           />
         ) : null
       ) : null}

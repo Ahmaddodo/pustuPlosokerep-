@@ -76,6 +76,9 @@ export function RiwayatPemeriksaanModal({
               {displayName} · Maks. 5 kunjungan terakhir sebelum{" "}
               {formatTanggalID(tanggal)}
             </p>
+            <p className="mt-0.5 text-[12px] text-[#6B7E79] sm:text-[11px]">
+              Koreksi data hanya tersedia untuk kunjungan pada tanggal pelayanan yang sedang dibuka melalui daftar Selesai Hari Ini.
+            </p>
           </div>
           <button
             type="button"

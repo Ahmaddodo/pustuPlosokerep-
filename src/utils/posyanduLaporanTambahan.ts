@@ -27,6 +27,12 @@ import {
   isSasaranAktifPadaAkhirBulan,
   POSYANDU_RW_LABEL,
 } from "./sasaranRiil";
+import {
+  formatUmurLabel,
+  getKlasterFromDates,
+  hitungUmurBulan,
+  isKlasterAnak,
+} from "./whoAnak";
 
 export const STATUS_RUJUKAN_OPTIONS: readonly StatusRujukan[] = [
   "Belum ke Faskes",
@@ -80,17 +86,30 @@ function buildSasaranMap(sasaranList: SasaranPosyandu[]): Map<string, SasaranPos
   return map;
 }
 
-function isDewasaAtauLansia(
+function isDewasaLansiaAtauAnak(
   s: Pick<SasaranPosyandu, "tanggal_lahir" | "umur" | "kelompok">,
   refDateISO: string
 ): boolean {
+  const bln = hitungUmurBulan(s.tanggal_lahir, refDateISO);
+  if (bln !== null) {
+    // Bayi (0-11), Balita (12-59), Apras (60-71), Dewasa/Lansia (>=216 bln / 18 th)
+    return bln <= 71 || bln >= 216;
+  }
   const umur = hitungUmur(s.tanggal_lahir, refDateISO);
   if (umur !== null) return umur >= 18;
   const klp = String(s.kelompok || "").trim().toLowerCase();
-  if (klp === "dewasa" || klp === "lansia") return true;
+  if (
+    klp === "dewasa" ||
+    klp === "lansia" ||
+    klp === "bayi" ||
+    klp === "balita" ||
+    klp === "apras" ||
+    klp.includes("prasekolah")
+  ) {
+    return true;
+  }
   const rawUmur = Number(s.umur);
   if (Number.isFinite(rawUmur) && rawUmur >= 18) return true;
-  // Jika tanggal lahir & kelompok kosong sama sekali, anggap Dewasa (modul ini khusus Dewasa & Lansia)
   return !klp && !String(s.tanggal_lahir || "").trim();
 }
 
@@ -98,7 +117,7 @@ function resolveUmurJK(
   k: KunjunganPosyandu | null,
   s: SasaranPosyandu | null | undefined,
   refDateISO: string
-): { umur: number | null; jk: "L" | "P" | ""; kelompok: "Dewasa" | "Lansia" | "" } {
+): { umur: number | null; jk: "L" | "P" | ""; kelompok: string } {
   const dob = String(s?.tanggal_lahir || k?.tanggal_lahir || "").trim();
   let umur = dob ? hitungUmur(dob, refDateISO) : null;
   if (umur === null) {
@@ -106,10 +125,17 @@ function resolveUmurJK(
     if (Number.isFinite(fallbackU) && fallbackU >= 0) umur = Math.floor(fallbackU);
   }
   const jk = normalizeJenisKelamin(k?.jenis_kelamin || s?.jenis_kelamin);
-  const rawKlp = String(k?.kelompok || s?.kelompok || "").trim().toLowerCase();
-  const kelompok: "Dewasa" | "Lansia" | "" =
-    getKelompokUsia(umur) ||
-    (rawKlp === "lansia" ? "Lansia" : rawKlp === "dewasa" ? "Dewasa" : "");
+  const bln = dob ? hitungUmurBulan(dob, refDateISO) : null;
+  let kelompok = "";
+  if (bln !== null) {
+    kelompok = getKlasterFromDates(dob, refDateISO);
+  } else {
+    const rawKlp = String(k?.kelompok || s?.kelompok || "").trim().toLowerCase();
+    kelompok =
+      getKlasterFromDates(dob, refDateISO, k?.kelompok || s?.kelompok) ||
+      getKelompokUsia(umur) ||
+      (rawKlp === "lansia" ? "Lansia" : rawKlp === "dewasa" ? "Dewasa" : "");
+  }
   return { umur, jk, kelompok };
 }
 
@@ -172,6 +198,7 @@ export interface RujukanReportRow {
   nama: string;
   nik: string;
   umur: number | null;
+  umurLabel?: string;
   jk: "L" | "P" | "";
   kelompok: string;
   tanggal_rujuk: string;
@@ -224,6 +251,11 @@ export function computeRujukanReport(
       nama: String(s?.nama || k.nama || sid || "-").trim(),
       nik: String(s?.nik || k.nik || "").trim(),
       umur,
+      umurLabel: isKlasterAnak(kelompok)
+        ? formatUmurLabel(String(s?.tanggal_lahir || k.tanggal_lahir || ""), endISO, umur)
+        : umur !== null
+          ? `${umur} th`
+          : "-",
       jk,
       kelompok: kelompok || "-",
       tanggal_rujuk: getKunjunganTanggal(k),
@@ -254,6 +286,7 @@ export interface TidakHadirTabRow {
   nama: string;
   nik: string;
   umur: number | null;
+  umurLabel?: string;
   jk: "L" | "P" | "";
   kelompok: string;
   alamat: string;
@@ -313,15 +346,15 @@ export function computeTidakHadirReport(
     if (!prev || tgl > prev) lastVisitMap.set(sid, tgl);
   }
 
-  const aktifDewasaLansia = sasaranList.filter(
+  const aktifSasaran = sasaranList.filter(
     (s) =>
       isSasaranAktifPadaAkhirBulan(s, endISO) &&
-      isDewasaAtauLansia(s, endISO)
+      isDewasaLansiaAtauAnak(s, endISO)
   );
 
   // Deduplikasi berdasarkan id_sasaran bila ada duplikat gabungan
   const uniqueAktif = new Map<string, SasaranPosyandu>();
-  for (const s of aktifDewasaLansia) {
+  for (const s of aktifSasaran) {
     const id = String(s.id_sasaran || "").trim();
     if (id && !uniqueAktif.has(id)) uniqueAktif.set(id, s);
   }
@@ -337,6 +370,11 @@ export function computeTidakHadirReport(
       nama: String(s.nama || "-").trim(),
       nik: String(s.nik || "").trim(),
       umur,
+      umurLabel: isKlasterAnak(kelompok)
+        ? formatUmurLabel(String(s.tanggal_lahir || ""), endISO, umur)
+        : umur !== null
+          ? `${umur} th`
+          : "-",
       jk,
       kelompok: kelompok || "-",
       alamat: String(s.alamat || "").trim(),

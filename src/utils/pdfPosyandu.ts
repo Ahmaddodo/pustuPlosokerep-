@@ -34,6 +34,7 @@ import {
   type LaporanDataSasaranResult,
 } from "./sasaranRiil";
 import type { GeneratedPdfResult } from "./pdfLaporan";
+import { getKlasterFromDates } from "./whoAnak";
 
 function formatTanggalCetakHariIni(): string {
   const now = new Date();
@@ -337,7 +338,14 @@ export function generateKartuBantuPdf(
   const contentWidth = pageWidth - marginX * 2; // 281
 
   const umur = hitungUmur(sasaran.tanggal_lahir, getTodayISO());
-  const kelompok = getKelompokUsia(umur) || String(sasaran.kelompok || "Dewasa");
+  const kelompok =
+    getKlasterFromDates(
+      sasaran.tanggal_lahir,
+      getTodayISO(),
+      sasaran.kelompok
+    ) ||
+    getKelompokUsia(umur) ||
+    String(sasaran.kelompok || "");
   const isLansia = kelompok.toLowerCase() === "lansia";
   const hasSkilasOrAks =
     isLansia ||

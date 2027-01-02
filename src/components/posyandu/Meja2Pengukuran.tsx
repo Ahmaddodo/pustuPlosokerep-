@@ -7,7 +7,11 @@ import {
   Loader2,
   Save,
 } from "lucide-react";
-import { riwayatSasaranApi, simpanKunjunganApi } from "../../posyanduApi";
+import {
+  fetchSavedKunjunganApi,
+  riwayatSasaranApi,
+  simpanKunjunganApi,
+} from "../../posyanduApi";
 import type {
   KunjunganPosyandu,
   PosyanduAuthSession,
@@ -16,10 +20,14 @@ import type {
 import { formatTanggalID } from "../../utils/format";
 import {
   clearDraft,
+  compactDetailPayload,
+  compareDetailSections,
+  extractLockedStatusLabel,
   extractRiwayatList,
   findLastPreviousTB,
-  formatStatusConflictMessage,
+  getDetailSectionKeys,
   getDraftKey,
+  getKunjunganDetail,
   getKunjunganTanggal,
   isLingkarPerutBerisiko,
   isStatusConflictError,
@@ -30,7 +38,13 @@ import {
   tentukanJenisKunjungan,
   type PreviousTBInfo,
 } from "../../utils/posyandu";
-import { JenisBadge, KelompokBadge } from "./PosyanduFormControls";
+import {
+  DetailJsonBadge,
+  JenisBadge,
+  KelompokBadge,
+  LockedQueueActions,
+  LockedQueueNotice,
+} from "./PosyanduFormControls";
 import { RiwayatPemeriksaanModal } from "./RiwayatPemeriksaanModal";
 
 interface Meja2PengukuranProps {
@@ -40,6 +54,8 @@ interface Meja2PengukuranProps {
   item: KunjunganPosyandu;
   sasaranMaster?: SasaranPosyandu | null;
   otherUserProcessingLabel?: string | null;
+  lockedStatusMessage?: string | null;
+  onKoreksiData?: (() => void) | null;
   onCancel: () => void;
   onSaved: (updated: KunjunganPosyandu) => void;
   onConflict?: () => void;
@@ -63,6 +79,8 @@ export function Meja2Pengukuran({
   item,
   sasaranMaster,
   otherUserProcessingLabel,
+  lockedStatusMessage,
+  onKoreksiData,
   onCancel,
   onSaved,
   onConflict,
@@ -101,17 +119,33 @@ export function Meja2Pengukuran({
         diastol: String(initialDraft.diastol ?? ""),
       };
     }
+    const det = getKunjunganDetail(item);
+    const peng = det.pengukuran || {};
     const existingTodayTb =
       item.tb !== undefined && item.tb !== null && String(item.tb).trim() !== ""
         ? String(item.tb).trim()
-        : "";
+        : peng.tb !== undefined && peng.tb !== null && String(peng.tb).trim() !== ""
+          ? String(peng.tb).trim()
+          : "";
     return {
-      bb: item.bb ? String(item.bb) : "",
+      bb: item.bb ? String(item.bb) : peng.bb ? String(peng.bb) : "",
       tb: existingTodayTb || initialLastTb?.tb || "",
-      lingkar_perut: item.lingkar_perut ? String(item.lingkar_perut) : "",
-      lila: item.lila ? String(item.lila) : "",
-      sistol: item.sistol ? String(item.sistol) : "",
-      diastol: item.diastol ? String(item.diastol) : "",
+      lingkar_perut: item.lingkar_perut
+        ? String(item.lingkar_perut)
+        : peng.lingkar_perut
+          ? String(peng.lingkar_perut)
+          : "",
+      lila: item.lila ? String(item.lila) : peng.lila ? String(peng.lila) : "",
+      sistol: item.sistol
+        ? String(item.sistol)
+        : peng.sistol
+          ? String(peng.sistol)
+          : "",
+      diastol: item.diastol
+        ? String(item.diastol)
+        : peng.diastol
+          ? String(peng.diastol)
+          : "",
     };
   });
 
@@ -126,8 +160,24 @@ export function Meja2Pengukuran({
 
   const [saving, setSaving] = useState(false);
   const [hasConflict, setHasConflict] = useState(false);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [saveDiag, setSaveDiag] = useState<{
+    sentKeys: string[];
+    serverKeys: string[] | null;
+    missingKeys: string[] | null;
+    readbackFailed: boolean;
+  } | null>(null);
   const savingRef = useRef(false);
+  const conflictNotifiedRef = useRef(false);
+
+  const isLockedReadOnly =
+    !editMode && (hasConflict || Boolean(lockedStatusMessage));
+  const activeLockedMessage = isLockedReadOnly
+    ? lockedStatusMessage ||
+      conflictNotice ||
+      "Status pasien sudah berubah atau sudah diproses meja lain"
+    : null;
 
   const [showRiwayatModal, setShowRiwayatModal] = useState(false);
   const [riwayat, setRiwayat] = useState<KunjunganPosyandu[]>(() => initialRiwayat);
@@ -140,14 +190,41 @@ export function Meja2Pengukuran({
 
   useEffect(() => {
     if (editMode) return;
+    if (isLockedReadOnly) {
+      clearDraft(draftKey);
+      return;
+    }
     saveDraft(draftKey, form);
-  }, [draftKey, editMode, form]);
+  }, [draftKey, editMode, isLockedReadOnly, form]);
 
   const imt = useMemo(() => previewIMT(form.bb, form.tb), [form.bb, form.tb]);
   const td = useMemo(() => previewTD(form.sistol, form.diastol), [form.sistol, form.diastol]);
   const lpRisk = useMemo(
     () => isLingkarPerutBerisiko(form.lingkar_perut, item.jenis_kelamin),
     [form.lingkar_perut, item.jenis_kelamin]
+  );
+
+  const pendingDetailPreview = useMemo(
+    () =>
+      compactDetailPayload({
+        pengukuran: {
+          bb: form.bb === "" ? "" : Number(form.bb),
+          tb: form.tb === "" ? "" : Number(form.tb),
+          lingkar_perut:
+            form.lingkar_perut === "" ? "" : Number(form.lingkar_perut),
+          lila: form.lila === "" ? "" : Number(form.lila),
+          sistol: form.sistol === "" ? "" : Number(form.sistol),
+          diastol: form.diastol === "" ? "" : Number(form.diastol),
+          imt: imt.value,
+          kategori_imt: imt.kategori !== "-" ? imt.kategori : "",
+          label_td: td.label !== "-" ? td.label : "",
+        },
+      }),
+    [form, imt.value, imt.kategori, td.label]
+  );
+  const pendingDetailKeys = useMemo(
+    () => getDetailSectionKeys(pendingDetailPreview),
+    [pendingDetailPreview]
   );
 
   useEffect(() => {
@@ -227,7 +304,7 @@ export function Meja2Pengukuran({
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (savingRef.current || hasConflict) return;
+    if (savingRef.current || isLockedReadOnly) return;
     setErrorMsg(null);
 
     const bbNum = Number(form.bb);
@@ -269,20 +346,45 @@ export function Meja2Pengukuran({
     setSaving(true);
 
     try {
+      const nextDetail = compactDetailPayload({
+        pengukuran: {
+          bb: form.bb === "" ? "" : Number(form.bb),
+          tb: form.tb === "" ? "" : Number(form.tb),
+          lingkar_perut:
+            form.lingkar_perut === "" ? "" : Number(form.lingkar_perut),
+          lila: form.lila === "" ? "" : Number(form.lila),
+          sistol: form.sistol === "" ? "" : Number(form.sistol),
+          diastol: form.diastol === "" ? "" : Number(form.diastol),
+          imt: imt.value,
+          kategori_imt: imt.kategori !== "-" ? imt.kategori : "",
+          label_td: td.label !== "-" ? td.label : "",
+        },
+      });
+
+      const actorName = auth.nama || auth.username;
       const payload: Record<string, unknown> = {
         meja: 2,
-        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+        ...(editMode
+          ? {
+              koreksi: true,
+              ...(item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+              dikoreksi_oleh: actorName,
+              diubah_oleh: actorName,
+              status: "selesai",
+            }
+          : {}),
         id_sasaran: item.id_sasaran,
         tanggal: effectiveTanggal,
         posyandu,
         jenis_kunjungan: jenisKunjungan,
-        ...(editMode ? { status: "selesai" } : {}),
         bb: form.bb === "" ? "" : Number(form.bb),
         tb: form.tb === "" ? "" : Number(form.tb),
         lingkar_perut: form.lingkar_perut === "" ? "" : Number(form.lingkar_perut),
         lila: form.lila === "" ? "" : Number(form.lila),
         sistol: form.sistol === "" ? "" : Number(form.sistol),
         diastol: form.diastol === "" ? "" : Number(form.diastol),
+        detail: nextDetail,
+        detail_json: JSON.stringify(nextDetail),
       };
 
       const res = await simpanKunjunganApi(auth, payload);
@@ -290,37 +392,91 @@ export function Meja2Pengukuran({
         clearDraft(draftKey);
       }
 
+      let serverRow: KunjunganPosyandu | null = null;
+      let readbackFailed = false;
+      try {
+        serverRow = await fetchSavedKunjunganApi(auth, {
+          posyandu,
+          tanggal: effectiveTanggal,
+          id_sasaran: String(item.id_sasaran),
+          id_kunjungan: String(res?.id_kunjungan || item.id_kunjungan || ""),
+        });
+      } catch {
+        readbackFailed = true;
+      }
+
+      const sourceForDetail = serverRow ?? res;
+      const serverDetail = getKunjunganDetail(sourceForDetail);
+      const serverDetailJson =
+        typeof sourceForDetail?.detail_json === "string"
+          ? sourceForDetail.detail_json
+          : JSON.stringify(serverDetail);
+      const diag = compareDetailSections(nextDetail, serverDetail);
+      setSaveDiag({
+        sentKeys: diag.sentKeys,
+        serverKeys: diag.serverKeys,
+        missingKeys: diag.missingKeys,
+        readbackFailed,
+      });
+
       const updated: KunjunganPosyandu = {
         ...item,
         ...res,
-        ...(editMode && item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+        ...(serverRow || {}),
+        ...(editMode
+          ? {
+              ...(item.id_kunjungan ? { id_kunjungan: item.id_kunjungan } : {}),
+              status: "selesai",
+              dikoreksi_oleh: String(serverRow?.dikoreksi_oleh || res?.dikoreksi_oleh || actorName),
+              diubah_oleh: String(serverRow?.diubah_oleh || res?.diubah_oleh || actorName),
+              diubah_pada: String(serverRow?.diubah_pada || res?.diubah_pada || new Date().toISOString()),
+            }
+          : {}),
         id_sasaran: item.id_sasaran,
         tanggal: effectiveTanggal,
         posyandu,
         jenis_kunjungan: jenisKunjungan,
-        ...(editMode ? { status: "selesai" } : {}),
         riwayat_sasaran: riwayat,
-        bb: payload.bb as number | string,
-        tb: payload.tb as number | string,
-        lingkar_perut: payload.lingkar_perut as number | string,
-        lila: payload.lila as number | string,
-        sistol: payload.sistol as number | string,
-        diastol: payload.diastol as number | string,
+        bb: (serverRow?.bb ?? payload.bb) as number | string,
+        tb: (serverRow?.tb ?? payload.tb) as number | string,
+        lingkar_perut: (serverRow?.lingkar_perut ?? payload.lingkar_perut) as number | string,
+        lila: (serverRow?.lila ?? payload.lila) as number | string,
+        sistol: (serverRow?.sistol ?? payload.sistol) as number | string,
+        diastol: (serverRow?.diastol ?? payload.diastol) as number | string,
+        detail: serverDetail,
+        detail_json: serverDetailJson,
       };
 
       onSaved(updated);
-      onToast(
-        "success",
-        editMode
-          ? `Perubahan kunjungan ${item.nama || "sasaran"} tersimpan. Status tetap Selesai.`
-          : `Pengukuran ${item.nama || "sasaran"} tersimpan. Lanjut ke Meja 4.`
-      );
+      const sentStr = diag.sentKeys.join(", ") || "kosong";
+      const srvStr = diag.serverKeys.join(", ") || "kosong";
+      if (diag.hasMismatch) {
+        onToast(
+          "error",
+          `Tersimpan, tetapi bagian detail_json hilang di server: ${diag.missingKeys.join(", ")}. Terkirim: ${sentStr} · Server: ${srvStr}.`
+        );
+      } else {
+        onToast(
+          "success",
+          editMode
+            ? `Koreksi data ${item.nama || "sasaran"} tersimpan (Status tetap Selesai). detail_json server: ${srvStr}.`
+            : `Pengukuran ${item.nama || "sasaran"} tersimpan. Lanjut ke Meja 4. (detail_json server: ${srvStr})`
+        );
+      }
     } catch (err) {
       if (isStatusConflictError(err)) {
-        const conflictMsg = formatStatusConflictMessage(err);
+        clearDraft(draftKey);
+        const lockedLabel = extractLockedStatusLabel(err);
         setHasConflict(true);
-        setErrorMsg(conflictMsg);
-        onToast("error", conflictMsg);
+        setConflictNotice(lockedLabel);
+        setErrorMsg(null);
+        if (!conflictNotifiedRef.current) {
+          conflictNotifiedRef.current = true;
+          onToast(
+            "error",
+            `${lockedLabel}. Form diubah menjadi hanya-baca dan draft dihentikan.`
+          );
+        }
         onConflict?.();
       } else {
         const msg =
@@ -368,7 +524,12 @@ export function Meja2Pengukuran({
               <KelompokBadge kelompok={item.kelompok} />
             </div>
             <p className="mt-0.5 text-[13px] text-[#546B66] sm:text-xs">
-              Meja 2 · Pengukuran Fisik &amp; Tekanan Darah · Draft tersimpan otomatis
+              Meja 2 · Pengukuran Fisik &amp; Tekanan Darah ·{" "}
+              {isLockedReadOnly
+                ? "Hanya-baca"
+                : editMode
+                  ? "Mode Koreksi Data"
+                  : "Draft tersimpan otomatis"}
             </p>
           </div>
         </div>
@@ -378,7 +539,13 @@ export function Meja2Pengukuran({
         </p>
       </div>
 
-      {otherUserProcessingLabel ? (
+      {activeLockedMessage ? (
+        <LockedQueueNotice
+          message={activeLockedMessage}
+          onKoreksiData={onKoreksiData}
+          onCloseToQueue={onCancel}
+        />
+      ) : otherUserProcessingLabel ? (
         <div
           role="status"
           className="flex items-start gap-2 rounded-xl border border-[#F3D892] bg-[#FEF9EC] px-3.5 py-2.5 text-[13px] font-medium text-[#9A6200] sm:text-sm"
@@ -390,7 +557,7 @@ export function Meja2Pengukuran({
         </div>
       ) : null}
 
-      {errorMsg ? (
+      {errorMsg && !isLockedReadOnly ? (
         <div
           role="alert"
           className="flex items-start gap-2 rounded-xl border border-[#F5C2C7] bg-[#FFF5F5] px-3.5 py-2.5 text-[13px] font-medium text-[#9E1C2B] sm:text-sm"
@@ -399,6 +566,11 @@ export function Meja2Pengukuran({
           <span className="break-words">{errorMsg}</span>
         </div>
       ) : null}
+
+      <fieldset
+        disabled={isLockedReadOnly}
+        className="min-w-0 space-y-[14px] border-0 p-0 disabled:opacity-75 sm:space-y-3"
+      >
 
       {/* Form Pengukuran */}
       <div className="rounded-2xl border border-[#E5DDD0] bg-white p-[14px] sm:p-4">
@@ -567,27 +739,44 @@ export function Meja2Pengukuran({
         </div>
       </div>
 
-      <button
-        type="submit"
-        disabled={saving || hasConflict}
-        className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
-      >
-        {saving ? (
-          <>
-            <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Menyimpan...</span>
-          </>
-        ) : (
-          <>
-            <Save className="h-4 w-4" />
-            <span>
-              {editMode
-                ? "Simpan Perubahan"
-                : "Simpan Pengukuran & Lanjut Meja 4"}
-            </span>
-          </>
-        )}
-      </button>
+      </fieldset>
+
+      {isLockedReadOnly ? (
+        <LockedQueueActions
+          onKoreksiData={onKoreksiData}
+          onCloseToQueue={onCancel}
+        />
+      ) : (
+        <div className="space-y-1.5">
+          <button
+            type="submit"
+            disabled={saving}
+            className="flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 text-[16px] font-bold text-white transition-colors hover:bg-[#0B5D56] disabled:opacity-60 sm:h-12 sm:text-sm"
+          >
+            {saving ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Menyimpan...</span>
+              </>
+            ) : (
+              <>
+                <Save className="h-4 w-4" />
+                <span>
+                  {editMode
+                    ? "Simpan Koreksi"
+                    : "Simpan Pengukuran & Lanjut Meja 4"}
+                </span>
+              </>
+            )}
+          </button>
+          <DetailJsonBadge
+            pendingKeys={saveDiag?.sentKeys ?? pendingDetailKeys}
+            serverVerifiedKeys={saveDiag?.serverKeys}
+            missingKeys={saveDiag?.missingKeys}
+            readbackFailed={saveDiag?.readbackFailed}
+          />
+        </div>
+      )}
     </form>
 
     <RiwayatPemeriksaanModal

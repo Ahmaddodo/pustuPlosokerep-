@@ -142,7 +142,7 @@ export function generateRujukanPdf(
             { content: r.nama, styles: { fontStyle: "bold", ...s } },
             { content: r.nik || "-", styles: { halign: "center", ...s } },
             {
-              content: `${r.umur ?? "-"} th / ${r.jk || "-"} / ${r.kelompok}`,
+              content: `${r.umurLabel || `${r.umur ?? "-"} th`} / ${r.jk || "-"} / ${r.kelompok}`,
               styles: { halign: "center", ...s },
             },
             { content: formatTanggalID(r.tanggal_rujuk), styles: { halign: "center", ...s } },
@@ -234,7 +234,7 @@ export function generateTidakHadirPdf(
           String(idx + 1),
           r.nama,
           r.nik || "-",
-          `${r.umur ?? "-"} th / ${r.jk || "-"} / ${r.kelompok}`,
+          `${r.umurLabel || `${r.umur ?? "-"} th`} / ${r.jk || "-"} / ${r.kelompok}`,
           r.alamat || "-",
           r.rt_rw || "-",
           r.no_hp || "-",
